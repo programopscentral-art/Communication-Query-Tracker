@@ -6,6 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { requireAdmin, isFullAdmin, READ_ONLY_MESSAGE } from "@/lib/auth";
 import { checkWebhookUrl, buildTestCard, isTaggableEmail, scrub } from "@/lib/teamsCard";
 import { postToTeams } from "@/lib/teams";
+import { ROLES, STEP_KEYS, stepsProblem, type Role, type StepInput, type StepKey, type Timing } from "@/lib/reminderSteps";
 
 // Teams admin actions (FULL admins only). They return a message state and never
 // throw. The webhook URL is write-only: it goes straight into Vault through the
@@ -72,6 +73,39 @@ export async function saveTeamsSettings(_prev: TeamsFormState, fd: FormData): Pr
   return ok(
     enabled ? "Saved. Teams reminders are ON." : "Saved. Teams reminders are OFF — nothing will be sent.",
     enabled ? "Reminders older than the lateness limit are skipped, never sent late. Cards go only to universities switched on below." : undefined,
+  );
+}
+
+/** Save the 4-step reminder schedule (migration 0044). One database call, so
+ *  swapping two steps' minutes works and reminders are rebuilt once. */
+export async function saveReminderSteps(_prev: TeamsFormState, fd: FormData): Promise<TeamsFormState> {
+  if (!(await fullAdmin())) return err(READ_ONLY_MESSAGE);
+  const supabase = await createClient();
+  const { data: rows, error: readError } = await supabase.from("reminder_steps").select("key, timing");
+  if (readError || !rows?.length) return err("Couldn't read the current schedule.", readError?.message);
+  const timings = Object.fromEntries(rows.map((r) => [r.key, r.timing])) as Record<StepKey, Timing>;
+
+  const steps: StepInput[] = STEP_KEYS.map((key) => ({
+    key,
+    enabled: fd.get(`${key}.enabled`) === "on",
+    minutes: Number(s(fd, `${key}.minutes`)),
+    roles: ROLES.filter((r) => fd.get(`${key}.role.${r}`) === "on") as Role[],
+    only_ticked: fd.get(`${key}.only_ticked`) === "on",
+    heading: s(fd, `${key}.heading`),
+    message: s(fd, `${key}.message`),
+  }));
+  const problem = stepsProblem(steps, timings);
+  if (problem) return err("Not saved.", problem);
+
+  const { error } = await supabase.rpc("save_reminder_steps", { p_steps: steps });
+  if (error) {
+    if (error.code === "42501") return err(READ_ONLY_MESSAGE);
+    return err("Couldn't save the schedule.", error.message);
+  }
+  revalidatePath("/admin/teams");
+  return ok(
+    "Reminder schedule saved.",
+    "Reminders for pending posts were rebuilt with the new schedule. Steps whose time has already passed aren't created, and nothing already sent is sent again.",
   );
 }
 

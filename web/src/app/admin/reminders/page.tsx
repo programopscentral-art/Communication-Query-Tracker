@@ -6,11 +6,13 @@ import { Reveal } from "@/components/ui/Reveal";
 import { ViewTabs } from "@/components/ViewTabs";
 import { DateSearch } from "@/components/DateSearch";
 import { UniSelect } from "@/components/UniSelect";
+import { reminderLabel } from "@/lib/reminderSteps";
 
 type Job = {
   job_id: string;
   status: string;
   offset_min: number;
+  step: string | null;
   attempts: number;
   fire_at: string;
   publish_at: string | null;
@@ -54,7 +56,7 @@ export default async function ReminderLog({
 
   let q = supabase
     .from("reminder_job_details")
-    .select("job_id, status, offset_min, attempts, fire_at, publish_at, boa_name, channel, content_type, university_name, university_code, skip_reason, error, delivery_status, sent_via")
+    .select("job_id, status, offset_min, step, attempts, fire_at, publish_at, boa_name, channel, content_type, university_name, university_code, skip_reason, error, delivery_status, sent_via")
     .order("fire_at", { ascending: true })
     .limit(300);
   if (win.gte) q = q.gte("fire_at", win.gte);
@@ -96,7 +98,7 @@ export default async function ReminderLog({
                   <th className="px-6 py-3">University</th>
                   <th className="px-4 py-3">BOA</th>
                   <th className="px-4 py-3">Reminder fires</th>
-                  <th className="px-4 py-3">Offset</th>
+                  <th className="px-4 py-3">Step</th>
                   <th className="px-4 py-3">Publish At</th>
                   <th className="px-6 py-3">Status</th>
                 </tr>
@@ -107,7 +109,7 @@ export default async function ReminderLog({
                     <td className="px-6 py-3 text-ink">{j.university_name}</td>
                     <td className="px-4 py-3 text-muted">{j.boa_name}</td>
                     <td className="px-4 py-3 text-ink">{fmtIST(j.fire_at)}</td>
-                    <td className="px-4 py-3 tabular-nums">{j.offset_min}m</td>
+                    <td className="px-4 py-3 text-ink">{reminderLabel(j.step, j.offset_min)}</td>
                     <td className="px-4 py-3 text-muted">{fmtIST(j.publish_at)}</td>
                     <td className="px-6 py-3 font-ui">
                       <span className={`font-semibold ${TONE[j.status] ?? ""}`}>{j.status}</span>

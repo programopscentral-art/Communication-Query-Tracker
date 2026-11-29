@@ -7,8 +7,10 @@ import {
   removeTeamsWebhook,
   setTeamsUniversity,
   sendTeamsTestCard,
+  saveReminderSteps,
   type TeamsFormState,
 } from "@/app/teams-actions";
+import { LIMITS, ROLES, type ReminderStep } from "@/lib/reminderSteps";
 
 /** Submit without React's automatic form reset, so typed values survive an error. */
 const keepValues = (action: (fd: FormData) => void) => (e: FormEvent<HTMLFormElement>) => {
@@ -73,6 +75,76 @@ export function TeamsSettingsForm({ settings }: { settings: { enabled: boolean; 
       <button disabled={pending} className="rounded-full bg-ink px-5 py-2 font-ui text-sm font-semibold text-white hover:bg-accent disabled:opacity-60">
         {pending ? "Saving…" : "Save settings"}
       </button>
+    </form>
+  );
+}
+
+/** The 4-step reminder schedule. Read-only admins see the same form, disabled. */
+export function ReminderStepsForm({ steps, readOnly }: { steps: ReminderStep[]; readOnly: boolean }) {
+  const [state, action, pending] = useActionState<TeamsFormState, FormData>(saveReminderSteps, {});
+  return (
+    <form onSubmit={keepValues(action)} className="space-y-4">
+      <fieldset disabled={readOnly || pending} className="space-y-4">
+        {steps.map((s) => (
+          <div key={s.key} className="rounded-xl border border-line p-4">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <label className="flex items-center gap-2">
+                <input type="checkbox" name={`${s.key}.enabled`} defaultChecked={s.enabled} className="h-4 w-4 accent-[var(--color-accent)]" />
+                <span className="font-ui text-sm font-semibold text-ink">
+                  {s.position}. {s.label}
+                </span>
+              </label>
+              <label className="flex items-center gap-2 font-ui text-sm text-muted">
+                <input
+                  type="number"
+                  name={`${s.key}.minutes`}
+                  min={LIMITS.minMinutes}
+                  max={LIMITS.maxMinutes}
+                  step={1}
+                  required
+                  defaultValue={s.minutes}
+                  aria-label={`${s.label}: minutes ${s.timing} publish`}
+                  className="filter-input w-20"
+                />
+                min <b className="text-ink">{s.timing}</b> publish
+              </label>
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 font-ui text-xs text-muted">
+              <span className="font-ui text-[10px] uppercase tracking-wider text-muted">Tag</span>
+              {ROLES.map((r) => (
+                <label key={r} className="flex items-center gap-1.5">
+                  <input type="checkbox" name={`${s.key}.role.${r}`} defaultChecked={s.roles.includes(r)} className="h-3.5 w-3.5 accent-[var(--color-accent)]" />
+                  <span className="text-ink">{r}</span>
+                </label>
+              ))}
+              <label className="flex items-center gap-1.5">
+                <input type="checkbox" name={`${s.key}.only_ticked`} defaultChecked={s.only_ticked} className="h-3.5 w-3.5 accent-[var(--color-accent)]" />
+                <span>only staff with “receive reminders” on</span>
+              </label>
+            </div>
+
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <label className="block">
+                <span className={label}>Card heading</span>
+                <input name={`${s.key}.heading`} defaultValue={s.heading} maxLength={LIMITS.heading} required className="filter-input w-full" />
+              </label>
+              <label className="block">
+                <span className={label}>Message (after the @tags)</span>
+                <textarea name={`${s.key}.message`} defaultValue={s.message} maxLength={LIMITS.message} required rows={2} className="filter-input w-full" />
+              </label>
+            </div>
+          </div>
+        ))}
+      </fieldset>
+      {!readOnly && (
+        <>
+          <Msg state={state} />
+          <button disabled={pending} className="rounded-full bg-ink px-5 py-2 font-ui text-sm font-semibold text-white hover:bg-accent disabled:opacity-60">
+            {pending ? "Saving…" : "Save schedule"}
+          </button>
+        </>
+      )}
     </form>
   );
 }

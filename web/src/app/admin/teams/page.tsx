@@ -5,7 +5,8 @@ import { istWindow } from "@/lib/time";
 import { inQuietWindow, isTaggableEmail } from "@/lib/teamsCard";
 import { Reveal } from "@/components/ui/Reveal";
 import { ReadOnlyNotice } from "@/components/ReadOnlyNotice";
-import { TeamsSettingsForm, UniversityToggle, WebhookForm, RemoveWebhookButton, TestCardForm } from "./TeamsForms";
+import { TeamsSettingsForm, UniversityToggle, WebhookForm, RemoveWebhookButton, TestCardForm, ReminderStepsForm } from "./TeamsForms";
+import { STEP_COLUMNS, reminderLabel, roleOf, type ReminderStep } from "@/lib/reminderSteps";
 
 export const dynamic = "force-dynamic";
 
@@ -22,10 +23,15 @@ type Channel = {
   last_error_at: string | null;
   last_error: string | null;
 };
-type StaffLink = { university_id: string; boas: { name: string; email: string | null; active: boolean } | null };
+type StaffLink = {
+  university_id: string;
+  receive_reminders: boolean;
+  boas: { id: string; name: string; email: string | null; active: boolean; designation: string | null } | null;
+};
+type Person = { id: string; name: string; email: string | null };
 type Card = {
   posted_at: string; kind: string; ok: boolean; http_status: number | null; mentioned: number; not_tagged: number;
-  error: string | null; sent_by: string | null; offset_min: number | null;
+  error: string | null; sent_by: string | null; offset_min: number | null; step: string | null;
   universities: { name: string } | null; tasks: { channel: string | null; content_type: string | null } | null;
 };
 
@@ -35,7 +41,7 @@ export default async function TeamsPage() {
   const { gte, lt } = istWindow("today");
   const rj = () => supabase.from("reminder_jobs").select("id", { count: "exact", head: true }).gte("fire_at", gte!).lt("fire_at", lt!);
 
-  const [settingsRow, unis, channels, staffLinks, cards, cSent, cNotTagged, cFailed, cSkipped, cPending] = await Promise.all([
+  const [settingsRow, unis, channels, staffLinks, cards, cSent, cNotTagged, cFailed, cSkipped, cPending, stepRows] = await Promise.all([
     supabase
       .from("app_settings")
       .select("teams_enabled, teams_quiet_start, teams_quiet_end, teams_max_late_min, last_teams_run_at, last_teams_run_ok, last_teams_run_message, whatsapp_enabled")
@@ -43,10 +49,10 @@ export default async function TeamsPage() {
       .single(),
     supabase.from("universities").select("id, name, code, active").order("name"),
     supabase.from("university_teams").select("university_id, enabled, channel_name, webhook_hint, webhook_saved_at, webhook_saved_by, last_test_at, last_test_ok, last_test_message, last_error_at, last_error"),
-    supabase.from("university_boas").select("university_id, boas(name, email, active)").eq("receive_reminders", true),
+    supabase.from("university_boas").select("university_id, receive_reminders, boas(id, name, email, active, designation)"),
     supabase
       .from("teams_cards")
-      .select("posted_at, kind, ok, http_status, mentioned, not_tagged, error, sent_by, offset_min, universities(name), tasks(channel, content_type)")
+      .select("posted_at, kind, ok, http_status, mentioned, not_tagged, error, sent_by, offset_min, step, universities(name), tasks(channel, content_type)")
       .order("posted_at", { ascending: false })
       .limit(15),
     rj().eq("sent_via", "teams").eq("status", "sent"),
@@ -54,7 +60,11 @@ export default async function TeamsPage() {
     rj().eq("status", "failed"),
     rj().eq("status", "skipped").is("sent_via", null),
     rj().in("status", ["pending", "sending"]),
+    supabase.from("reminder_steps").select(STEP_COLUMNS).order("position"),
   ]);
+  const steps = (stepRows.data ?? []) as ReminderStep[];
+  const stepsOn = steps.filter((s) => s.enabled);
+  const lastEdit = steps.reduce<ReminderStep | null>((a, s) => (!a || (s.updated_at ?? "") > (a.updated_at ?? "") ? s : a), null);
 
   const st = settingsRow.data;
   const settings = {
@@ -64,17 +74,40 @@ export default async function TeamsPage() {
     maxLateMin: (st?.teams_max_late_min as number | undefined) ?? 5,
   };
   const byUni = new Map(((channels.data ?? []) as Channel[]).map((c) => [c.university_id, c]));
-  const staffByUni = new Map<string, { name: string; email: string | null }[]>();
-  for (const l of (staffLinks.data ?? []) as unknown as StaffLink[]) {
-    if (!l.boas?.active) continue;
-    const list = staffByUni.get(l.university_id) ?? [];
-    if (!list.some((x) => x.name === l.boas!.name && x.email === l.boas!.email)) list.push({ name: l.boas.name, email: l.boas.email });
-    staffByUni.set(l.university_id, list);
-  }
+  // Who each switched-on step tags, per university (same rule as step_recipients in 0044:
+  // active, designation → role, and "receive reminders" when the step asks for it).
+  const links = ((staffLinks.data ?? []) as unknown as StaffLink[]).filter((l) => l.boas?.active);
+  const recipients = (uniId: string, s: ReminderStep): Person[] => {
+    const out = new Map<string, Person>();
+    for (const l of links) {
+      if (l.university_id !== uniId) continue;
+      const role = roleOf(l.boas!.designation);
+      if (!role || !s.roles.includes(role) || (s.only_ticked && !l.receive_reminders)) continue;
+      out.set(l.boas!.id, { id: l.boas!.id, name: l.boas!.name, email: l.boas!.email });
+    }
+    return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
+  };
+  // Steps with the same people are shown together ("Heads-up, Last call, Follow-up: …").
+  const tagGroups = (uniId: string) => {
+    const groups: { labels: string[]; people: Person[] }[] = [];
+    for (const s of stepsOn) {
+      const people = recipients(uniId, s);
+      const key = people.map((p) => p.id).join(",");
+      const g = groups.find((x) => x.people.map((p) => p.id).join(",") === key);
+      if (g) g.labels.push(s.label);
+      else groups.push({ labels: [s.label], people });
+    }
+    return groups;
+  };
   const allUnis = ((unis.data ?? []) as { id: string; name: string; code: string; active: boolean }[]).filter((u) => u.active !== false);
   // Universities with a webhook first, then the rest.
   const ordered = [...allUnis].sort((a, b) => Number(!!byUni.get(b.id)?.webhook_hint) - Number(!!byUni.get(a.id)?.webhook_hint));
   const brokenUnis = allUnis.filter((u) => byUni.get(u.id)?.last_error);
+  // Universities with a webhook where a switched-on step would tag nobody.
+  const nobody = allUnis
+    .filter((u) => byUni.get(u.id)?.webhook_hint)
+    .map((u) => ({ u, empty: stepsOn.filter((s) => recipients(u.id, s).length === 0).map((s) => s.label) }))
+    .filter((x) => x.empty.length > 0);
   const onCount = allUnis.filter((u) => byUni.get(u.id)?.enabled).length;
   const n = (r: { count: number | null }) => r.count ?? 0;
 
@@ -84,8 +117,9 @@ export default async function TeamsPage() {
         <p className="eyebrow mb-2">Delivery</p>
         <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-ink">Teams reminders</h1>
         <p className="mt-2 max-w-2xl font-ui text-sm text-muted">
-          One card per post per reminder timing goes to the university&apos;s Teams channel and @mentions its staff who have
-          reminders on. Nothing is sent more than {settings.maxLateMin} min late, nor during quiet hours ({settings.quietStart}–{settings.quietEnd} IST).
+          One card per post per reminder step goes to the university&apos;s Teams channel and @mentions the staff that step tags.
+          Steps stop as soon as the post is no longer pending. Nothing is sent more than {settings.maxLateMin} min late, nor during
+          quiet hours ({settings.quietStart}–{settings.quietEnd} IST).
         </p>
       </Reveal>
 
@@ -113,6 +147,16 @@ export default async function TeamsPage() {
               {brokenUnis.map((u) => (
                 <p key={u.id}>
                   <b>{u.name}:</b> {byUni.get(u.id)!.last_error} <span className="text-danger/70">({fmtIST(byUni.get(u.id)!.last_error_at)})</span>
+                </p>
+              ))}
+            </div>
+          )}
+          {nobody.length > 0 && (
+            <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 font-ui text-xs text-amber-900">
+              <p className="font-semibold">Nobody to tag for some steps — those cards won&apos;t be posted:</p>
+              {nobody.map(({ u, empty }) => (
+                <p key={u.id}>
+                  <b>{u.name}:</b> {empty.join(", ")}
                 </p>
               ))}
             </div>
@@ -157,6 +201,29 @@ export default async function TeamsPage() {
         </div>
       </Reveal>
 
+      {/* reminder schedule */}
+      <Reveal delay={0.08} className="mt-6">
+        <div className="card p-6">
+          <h2 className="font-ui text-sm font-semibold text-ink">Reminder schedule</h2>
+          <p className="mt-1 mb-4 font-ui text-xs text-muted">
+            Every post gets these steps while its status is <b>pending</b> — any other status (published, blocked, restricted, in progress)
+            stops the rest. A step whose time had already passed when the post arrived is skipped; the later steps still run.
+            Cards show the post details and the @tags automatically.
+            {lastEdit?.updated_by && (
+              <> Last changed {fmtIST(lastEdit.updated_at ?? null)} by {lastEdit.updated_by}.</>
+            )}
+          </p>
+          {steps.length === 0 ? (
+            <p className="font-ui text-sm text-danger">The reminder schedule couldn&apos;t be loaded.</p>
+          ) : (
+            <>
+              <ReminderStepsForm steps={steps} readOnly={!full} />
+              {!full && <ReadOnlyNotice what="change the reminder schedule" className="mt-3" />}
+            </>
+          )}
+        </div>
+      </Reveal>
+
       {/* universities */}
       <Reveal delay={0.09} className="mt-6">
         <div className="card p-6">
@@ -168,8 +235,9 @@ export default async function TeamsPage() {
           <ul className="mt-4 divide-y divide-line-soft">
             {ordered.map((u) => {
               const c = byUni.get(u.id);
-              const staff = staffByUni.get(u.id) ?? [];
-              const untaggable = staff.filter((p) => !isTaggableEmail(p.email));
+              const groups = tagGroups(u.id);
+              const everyone = new Map(groups.flatMap((g) => g.people).map((p) => [p.id, p]));
+              const untaggable = [...everyone.values()].filter((p) => !isTaggableEmail(p.email));
               return (
                 <li key={u.id} className="py-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -203,7 +271,7 @@ export default async function TeamsPage() {
 
                   <details className="mt-2">
                     <summary className="cursor-pointer font-ui text-xs font-semibold text-accent">
-                      Staff who get tagged ({staff.length - untaggable.length} of {staff.length})
+                      Staff who get tagged ({everyone.size - untaggable.length} of {everyone.size})
                       {untaggable.length > 0 && <span className="text-warn"> · {untaggable.length} can&apos;t be tagged</span>}
                       {full ? " · webhook & test card" : ""}
                     </summary>
@@ -212,15 +280,21 @@ export default async function TeamsPage() {
                         <p className="font-ui text-xs text-muted">
                           Everyone below must be a member of the “PingBoard Reminders” team, or Teams can&apos;t notify them.
                         </p>
-                        <ul className="mt-2 space-y-1 font-ui text-xs">
-                          {staff.length === 0 && <li className="text-muted">No active staff with reminders on.</li>}
-                          {staff.map((p) => (
-                            <li key={`${p.name}|${p.email}`} className={isTaggableEmail(p.email) ? "text-ink" : "text-warn"}>
-                              {p.name} — <span className="font-mono">{p.email ?? "no email"}</span>
-                              {!isTaggableEmail(p.email) && " · can't be tagged (fix on the Staff page)"}
-                            </li>
-                          ))}
-                        </ul>
+                        {groups.length === 0 && <p className="mt-2 font-ui text-xs text-muted">No reminder steps are switched on.</p>}
+                        {groups.map((g) => (
+                          <div key={g.labels.join()} className="mt-3">
+                            <p className="font-ui text-[11px] font-semibold text-ink">{g.labels.join(", ")}</p>
+                            <ul className="mt-1 space-y-1 font-ui text-xs">
+                              {g.people.length === 0 && <li className="text-warn">Nobody to tag — no card is posted for this step.</li>}
+                              {g.people.map((p) => (
+                                <li key={p.id} className={isTaggableEmail(p.email) ? "text-ink" : "text-warn"}>
+                                  {p.name} — <span className="font-mono">{p.email ?? "no email"}</span>
+                                  {!isTaggableEmail(p.email) && " · can't be tagged (fix on the Staff page)"}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ))}
                       </div>
                       {full ? (
                         <div className="space-y-5">
@@ -260,7 +334,7 @@ export default async function TeamsPage() {
                       · {c.universities?.name ?? "—"} ·{" "}
                       {c.kind === "test"
                         ? `test card${c.sent_by ? ` by ${c.sent_by}` : ""}`
-                        : `${[c.tasks?.channel, c.tasks?.content_type].filter(Boolean).join(" · ") || "post"} · ${c.offset_min ? `${c.offset_min} min before` : "sent manually"}`}{" "}
+                        : `${[c.tasks?.channel, c.tasks?.content_type].filter(Boolean).join(" · ") || "post"} · ${reminderLabel(c.step, c.offset_min ?? 0)}`}{" "}
                       · {c.mentioned} tagged{c.not_tagged ? `, ${c.not_tagged} not tagged` : ""} · {fmtIST(c.posted_at)}
                       {c.http_status ? ` · HTTP ${c.http_status}` : ""}
                     </span>

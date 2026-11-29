@@ -8,9 +8,10 @@ import {
   scrub,
   type PostResult,
 } from "@/lib/teamsCard";
+import { isStepKey, type StepKey } from "@/lib/reminderSteps";
 
 // Delivers due post reminders as Teams cards: ONE card per post per reminder
-// timing, to the university's channel, @mentioning its eligible staff.
+// step, to the university's channel, @mentioning the staff that step tags.
 // Called every minute by pg_cron (migration 0040, only when something is due)
 // via /api/cron/send-teams, with the service-role client.
 //
@@ -19,8 +20,9 @@ import {
 //  2. Quiet hours (IST) → reminders falling due are skipped, not delayed.
 //  3. More than `max_late` minutes late → skipped "Too late" (in the claim), so an
 //     old backlog is never blasted.
-//  4. Post already published → skipped. University's Teams toggle off / no
-//     webhook → skipped. Inactive staff → skipped.
+//  4. Scheduled steps: post no longer "pending" (published, blocked, restricted,
+//     in progress) → skipped. Send now: skipped only once published.
+//     University's Teams toggle off / no webhook → skipped. Inactive staff → skipped.
 //  5. Staff without a valid @nxtwave.co.in email → named on the card but not
 //     tagged; their reminder is marked skipped with the reason.
 //  6. Temporary errors (timeout, 429, 5xx) → retried while still within the
@@ -30,7 +32,8 @@ import {
 
 export type TeamsSettings = { enabled: boolean; quietStart: string; quietEnd: string; maxLateMin: number };
 
-export type ClaimedJob = { id: string; task_id: string; boa_id: string; offset_min: number; attempts: number };
+export type ClaimedJob = { id: string; task_id: string; boa_id: string; offset_min: number; attempts: number; step?: string | null };
+export type StepWording = { heading: string; message: string };
 export type TaskRow = {
   id: string;
   university_id: string;
@@ -48,6 +51,7 @@ export type CardLog = {
   university_id: string;
   task_id: string | null;
   offset_min: number | null;
+  step?: StepKey | null;
   ok: boolean;
   http_status: number | null;
   mentioned: number;
@@ -62,6 +66,8 @@ export interface TeamsStore {
   skipDue(reason: string, maxLateMin: number): Promise<number>;
   tasks(ids: string[]): Promise<TaskRow[]>;
   staff(ids: string[]): Promise<StaffRow[]>;
+  /** Card wording per schedule step (reminder_steps). */
+  steps(): Promise<Map<StepKey, StepWording>>;
   enabledUniversities(ids: string[]): Promise<Set<string>>;
   webhook(universityId: string): Promise<string | null>;
   updateJobs(ids: string[], patch: Record<string, unknown>): Promise<void>;
@@ -81,6 +87,9 @@ const TIME_BUDGET_MS = 45_000;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type DB = SupabaseClient<any>;
+
+const STATUS_NAME: Record<string, string> = { in_progress: "In progress", blocked: "Blocked", restricted: "Restricted", published: "Published" };
+const statusName = (s: string | null) => (s ? (STATUS_NAME[s] ?? s) : "unknown");
 
 export async function loadTeamsSettings(supabase: DB): Promise<TeamsSettings> {
   const { data, error } = await supabase
@@ -125,9 +134,10 @@ export async function runTeamsSender(
   const claimed = await store.claim(GROUPS_PER_RUN, s.maxLateMin);
   if (!claimed.length) return done({ ran: true });
 
-  const [tasks, staff] = await Promise.all([
+  const [tasks, staff, wording] = await Promise.all([
     store.tasks([...new Set(claimed.map((j) => j.task_id))]),
     store.staff([...new Set(claimed.map((j) => j.boa_id))]),
+    store.steps(),
   ]);
   const taskById = new Map(tasks.map((t) => [t.id, t]));
   const staffById = new Map(staff.map((b) => [b.id, b]));
@@ -150,7 +160,7 @@ export async function runTeamsSender(
     tally.failed += jobs.length;
   };
 
-  // Group into cards: one per post + timing.
+  // Group into cards: one per post + step (each step has its own timing slot).
   const groups = new Map<string, ClaimedJob[]>();
   for (const j of claimed) {
     const k = `${j.task_id}|${j.offset_min}`;
@@ -166,7 +176,13 @@ export async function runTeamsSender(
     const t = taskById.get(jobs[0].task_id);
     const uni = t?.universities;
     if (!t || !uni) return skip(jobs, "Task no longer exists");
+    const manual = jobs[0].offset_min === 0;
     if (t.execution_status === "published") return skip(jobs, "Already published");
+    // A scheduled step only goes out while the post is still pending.
+    if (!manual && t.execution_status !== "pending")
+      return skip(jobs, `Status is now “${statusName(t.execution_status)}” — remaining steps stopped`);
+    const stepKey = isStepKey(jobs[0].step) ? jobs[0].step : null;
+    const step = stepKey ? (wording.get(stepKey) ?? null) : null;
     if (!enabled.has(uni.id)) return skip(jobs, `Teams reminders are off for ${uni.name}`);
     if (broken.has(uni.id)) return fail(jobs, broken.get(uni.id)!);
     const url = await urlFor(uni.id);
@@ -183,6 +199,7 @@ export async function runTeamsSender(
 
     const payload = buildReminderCard({
       offsetMin: jobs[0].offset_min,
+      step,
       university: uni.name,
       universityCode: uni.code,
       taskId: t.id,
@@ -202,6 +219,7 @@ export async function runTeamsSender(
       university_id: uni.id,
       task_id: t.id,
       offset_min: jobs[0].offset_min,
+      step: stepKey,
       ok: res.ok,
       http_status: res.status,
       mentioned: tagged.length,
@@ -300,6 +318,12 @@ export function supabaseTeamsStore(supabase: DB): TeamsStore {
     async staff(ids) {
       if (!ids.length) return [];
       return must(await supabase.from("boas").select("id, name, email, active").in("id", ids), "read staff") as StaffRow[];
+    },
+    async steps() {
+      const rows = must(await supabase.from("reminder_steps").select("key, heading, message"), "read the reminder schedule") as { key: string; heading: string; message: string }[];
+      const m = new Map<StepKey, StepWording>();
+      for (const r of rows ?? []) if (isStepKey(r.key)) m.set(r.key, { heading: r.heading, message: r.message });
+      return m;
     },
     async enabledUniversities(ids) {
       if (!ids.length) return new Set();

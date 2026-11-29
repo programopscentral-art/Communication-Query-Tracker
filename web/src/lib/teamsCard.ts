@@ -92,7 +92,9 @@ export function inQuietWindow(start: string, end: string, now = new Date()): boo
 export type CardPerson = { name: string; email: string };
 
 export type ReminderCardInput = {
-  offsetMin: number; // 0 = "Send now"
+  offsetMin: number; // + min before publish, − min after, 0 = "Send now"
+  /** The schedule step's wording (migration 0044). Absent for Send now and older reminders. */
+  step?: { heading: string; message: string } | null;
   university: string;
   universityCode: string;
   taskId: string;
@@ -140,18 +142,37 @@ export function taskUrl(universityCode: string, taskId: string): string {
   return `${APP_URL}/u/${encodeURIComponent(universityCode)}/task/${encodeURIComponent(taskId)}`;
 }
 
-/** ONE card for one post at one reminder timing, @mentioning every taggable staff member. */
+/** Admin-written card text: one line, no mention markup of its own. */
+const plainText = (s: string) => s.replace(/<\/?at>/gi, "").replace(/\s+/g, " ").trim();
+
+/** "Publishes in 60 min — 29 Nov, 3:00 PM IST" · "Was due 15 min ago — 29 Nov, 3:00 PM IST". */
+export function timingLine(offsetMin: number, when: string): string {
+  if (offsetMin > 0) return `Publishes in ${offsetMin} min — ${when} IST`;
+  if (offsetMin < 0) return `Was due ${-offsetMin} min ago — ${when} IST`;
+  return `Publishes ${when} IST`;
+}
+
+/** ONE card for one post at one reminder step, @mentioning every taggable staff member. */
 export function buildReminderCard(d: ReminderCardInput) {
   const when = fmtShortIST(d.publishAt);
-  const heading = d.offsetMin > 0 ? `⏰ Publishes in ${d.offsetMin} min — ${when} IST` : `⏰ Reminder — publishes ${when} IST`;
   const what = [d.channel, d.contentType].filter(Boolean).join(" · ") || "Scheduled post";
   const m = mentions(d.tagged);
+  const step = d.step && plainText(d.step.heading) && plainText(d.step.message) ? d.step : null;
+
+  // With a schedule step: its heading, then the timing. Without (Send now / older reminders): as before.
+  const heading = step
+    ? plainText(step.heading)
+    : d.offsetMin > 0
+      ? `⏰ Publishes in ${d.offsetMin} min — ${when} IST`
+      : `⏰ Reminder — publishes ${when} IST`;
+  const subline = step ? `${timingLine(d.offsetMin, when)} · ${d.university} · ${what}` : `${d.university} · ${what}`;
+  const ask = step ? plainText(step.message) : "please publish this on time and mark it done in PingBoard.";
 
   const body: unknown[] = [
     { type: "TextBlock", text: heading, weight: "Bolder", size: "Medium", wrap: true },
-    { type: "TextBlock", text: `${d.university} · ${what}`, isSubtle: true, spacing: "None", wrap: true },
+    { type: "TextBlock", text: subline, isSubtle: true, spacing: "None", wrap: true },
     m.entities.length
-      ? { type: "TextBlock", text: `${m.text} please publish this on time and mark it done in PingBoard.`, wrap: true }
+      ? { type: "TextBlock", text: `${m.text} ${ask}`, wrap: true }
       : { type: "TextBlock", text: "No one could be tagged for this post — please check the staff emails on the Staff page.", color: "Attention", wrap: true },
     {
       type: "FactSet",

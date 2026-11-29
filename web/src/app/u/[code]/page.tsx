@@ -7,7 +7,7 @@ import { istWindow, isViewKey, type ViewKey } from "@/lib/time";
 import { StatusBadge, PriorityBadge, BatchTag } from "@/components/Badges";
 import { Reveal } from "@/components/ui/Reveal";
 import { ViewTabs } from "@/components/ViewTabs";
-import { ReminderPrefs } from "@/components/ReminderPrefs";
+import { STEP_COLUMNS, rolesText, scheduleSummary, type ReminderStep } from "@/lib/reminderSteps";
 import { ViewInSheet } from "@/components/ViewInSheet";
 import { loadOverdue } from "@/lib/eventQueries";
 
@@ -56,12 +56,13 @@ export default async function UniversityBoard({
   if (lt) q = q.lt("publish_at", lt);
   if (view === "overdue") q = q.in("execution_status", ["pending", "in_progress"]);
 
-  // prefs + tasks in parallel (both only need uni.id) — one round-trip, not two
-  const [{ data: prefs }, { data }, overdueRows] = await Promise.all([
-    supabase.from("reminder_prefs").select("offsets_min, auto_enabled").eq("university_id", uni.id).maybeSingle(),
+  // schedule + tasks in parallel — one round-trip, not two
+  const [{ data: stepRows }, { data }, overdueRows] = await Promise.all([
+    supabase.from("reminder_steps").select(STEP_COLUMNS).order("position"),
     q.limit(500),
     loadOverdue(supabase, uni.id),
   ]);
+  const steps = (stepRows ?? []) as ReminderStep[];
   const tasks = (data ?? []) as Task[];
   const overdueReports = overdueRows.reduce((n, r) => n + r.overdue, 0);
 
@@ -87,23 +88,27 @@ export default async function UniversityBoard({
         </Reveal>
       )}
 
-      <Reveal delay={0.05} className="mt-6">
-        {canEdit ? (
-          <ReminderPrefs
-            universityId={uni.id}
-            code={code}
-            offsets={prefs?.offsets_min ?? [15, 10]}
-            auto={prefs?.auto_enabled ?? true}
-          />
-        ) : (
-          <div className="card px-5 py-4 font-ui text-sm text-muted">
-            <span className="font-semibold text-ink">Reminder timing:</span>{" "}
-            {(prefs?.offsets_min ?? [15, 10]).join(" & ")} min before publish ·{" "}
-            {(prefs?.auto_enabled ?? true) ? "automatic" : "manual only"}
-            <span className="ml-2 rounded-full bg-line-soft px-2 py-0.5 text-xs">view only</span>
-          </div>
-        )}
-      </Reveal>
+      {/* Set centrally on Admin → Teams (migration 0044); the same for every university. */}
+      {steps.length > 0 && (
+        <Reveal delay={0.05} className="mt-6">
+          <details className="card px-5 py-4 font-ui text-sm text-muted">
+            <summary className="cursor-pointer">
+              <span className="font-semibold text-ink">Reminder schedule:</span> {scheduleSummary(steps)}
+            </summary>
+            <ul className="mt-2 space-y-1 text-xs">
+              {steps
+                .filter((s) => s.enabled)
+                .map((s) => (
+                  <li key={s.key}>
+                    <b className="text-ink">{s.label}</b> — {s.minutes} min {s.timing} publish, tags {rolesText(s.roles)}
+                    {s.only_ticked ? " (with reminders on)" : ""}
+                  </li>
+                ))}
+              <li className="pt-1">Reminders stop as soon as the post&apos;s status is no longer pending. Set by admins for all universities.</li>
+            </ul>
+          </details>
+        </Reveal>
+      )}
 
       <Reveal delay={0.1} className="mt-8">
         <ViewTabs current={view} />

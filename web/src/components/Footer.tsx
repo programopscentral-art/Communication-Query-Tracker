@@ -18,7 +18,7 @@ export function Footer() {
           <div>
             <p className="eyebrow mb-3">How it works</p>
             <ul className="space-y-1.5 text-sm text-muted">
-              <li>• Reminders fire 15 &amp; 10 min before each publish time</li>
+              <li>• Reminders before and after each publish time, until the post is updated</li>
               <li>• Each university sees only its own tasks &amp; team</li>
               <li>• Raise a support ticket from your board anytime</li>
             </ul>

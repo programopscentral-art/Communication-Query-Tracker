@@ -5,11 +5,13 @@ import { istWindow, dateWindow, isViewKey, REMINDER_TABS, REMINDER_DROPDOWN, typ
 import { Reveal } from "@/components/ui/Reveal";
 import { ViewTabs } from "@/components/ViewTabs";
 import { DateSearch } from "@/components/DateSearch";
+import { reminderLabel } from "@/lib/reminderSteps";
 
 type Job = {
   job_id: string;
   status: string;
   offset_min: number;
+  step: string | null;
   fire_at: string;
   publish_at: string | null;
   channel: string | null;
@@ -49,7 +51,7 @@ export default async function MyReminders({
 
   let q = supabase
     .from("reminder_job_details")
-    .select("job_id, status, offset_min, fire_at, publish_at, channel, content_type, team, update_type")
+    .select("job_id, status, offset_min, step, fire_at, publish_at, channel, content_type, team, update_type")
     .eq("university_code", code)
     .order("fire_at", { ascending: true })
     .limit(300);
@@ -95,7 +97,7 @@ export default async function MyReminders({
               <div className="shrink-0 text-right">
                 <p className="font-ui text-sm font-semibold text-ink">🔔 {fmtIST(j.fire_at)}</p>
                 <p className="text-xs text-muted">
-                  {j.offset_min} min before ·{" "}
+                  {reminderLabel(j.step, j.offset_min)} ·{" "}
                   <span className={`font-semibold ${TONE[j.status] ?? "text-muted"}`}>{j.status}</span>
                 </p>
               </div>

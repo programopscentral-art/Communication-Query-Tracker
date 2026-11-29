@@ -75,33 +75,6 @@ export async function updateTask(formData: FormData) {
   revalidatePath(`/u/${code}`);
 }
 
-/** Save a university's reminder timing (offsets + auto/manual). Admin or that
- *  university's staff (RLS on reminder_prefs enforces who can write). */
-export async function saveReminderPrefs(formData: FormData) {
-  await requireAppUser();
-  const supabase = await createClient();
-
-  const universityId = String(formData.get("university_id"));
-  const code = String(formData.get("code"));
-  const auto = formData.get("auto_enabled") === "on";
-  const offsets = (formData.getAll("offset") as string[])
-    .map((n) => parseInt(n, 10))
-    .filter((n) => Number.isFinite(n) && n > 0)
-    .sort((a, b) => b - a);
-
-  const { error } = await supabase.from("reminder_prefs").upsert(
-    {
-      university_id: universityId,
-      offsets_min: offsets.length ? offsets : [15, 10],
-      auto_enabled: auto,
-    },
-    { onConflict: "university_id" },
-  );
-  if (error) throw new Error(error.message);
-
-  revalidatePath(`/u/${code}`);
-}
-
 /** Manual "send now" — queue an immediate WhatsApp reminder for a task.
  *  Returns the number of BOAs it was queued to. */
 export async function sendReminderNow(taskId: string, code: string): Promise<number> {
