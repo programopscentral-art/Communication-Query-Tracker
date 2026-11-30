@@ -12,7 +12,9 @@ import { fmtEventDate, REPORT_TOTAL } from "@/lib/events";
 //    only the escalation, not both.
 //  • Recipients: the university's active staff who receive reminders, in the
 //    Student Engagement team scope (or all teams).
-//  Rows are 'queued'; WhatsApp delivery drains them once WhatsApp is live.
+//  Rows are 'queued'; the Teams sender (lib/teamsSender.ts, 0049) posts one card
+//  per event per stage to the university's channel. Send now uses the same
+//  recipients (eventRecipients).
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type DB = SupabaseClient<any>;
@@ -51,7 +53,33 @@ type Ev = {
   university_id: string;
   universities: { name: string; code: string } | null;
 };
-type Staff = { university_id: string; boa_id: string; name: string; whatsapp_e164: string };
+export type NudgeStaff = { university_id: string; boa_id: string; name: string; whatsapp_e164: string; email: string | null };
+type Staff = NudgeStaff;
+
+/** Who a university's report reminders go to (same rule as always): active staff
+ *  with "receive reminders" on, in the Student Engagement team scope or all teams. */
+export async function eventRecipients(supabase: DB, uniIds: string[]): Promise<Map<string, Staff[]>> {
+  const staffByUni = new Map<string, Staff[]>();
+  if (!uniIds.length) return staffByUni;
+  const { data: assign, error: ae } = await supabase
+    .from("university_boas")
+    .select("university_id, team_scope, receive_reminders, boas(id, name, whatsapp_e164, email, active)")
+    .in("university_id", uniIds)
+    .eq("receive_reminders", true);
+  if (ae) throw new Error(`Couldn't read staff: ${ae.message}`);
+  for (const a of (assign ?? []) as unknown as {
+    university_id: string; team_scope: string | null; boas: { id: string; name: string; whatsapp_e164: string; email: string | null; active: boolean } | null;
+  }[]) {
+    const scope = (a.team_scope ?? "").trim().toLowerCase();
+    if (!a.boas?.active || !(scope === "" || scope === "all" || scope.includes("student"))) continue;
+    const list = staffByUni.get(a.university_id) ?? [];
+    if (!list.some((x) => x.boa_id === a.boas!.id)) {
+      list.push({ university_id: a.university_id, boa_id: a.boas.id, name: a.boas.name, whatsapp_e164: a.boas.whatsapp_e164, email: a.boas.email });
+    }
+    staffByUni.set(a.university_id, list);
+  }
+  return staffByUni;
+}
 
 export function nudgeMessage(stage: "due" | "overdue", staffName: string, e: Ev, appUrl: string): string {
   const first = staffName.split(/\s+/)[0] || "there";
@@ -92,25 +120,7 @@ export async function runEventNudges(
   if (!events.length) return empty;
 
   // Recipients per university.
-  const uniIds = [...new Set(events.map((e) => e.university_id))];
-  const { data: assign, error: ae } = await supabase
-    .from("university_boas")
-    .select("university_id, team_scope, receive_reminders, boas(id, name, whatsapp_e164, active)")
-    .in("university_id", uniIds)
-    .eq("receive_reminders", true);
-  if (ae) throw new Error(`Couldn't read staff: ${ae.message}`);
-  const staffByUni = new Map<string, Staff[]>();
-  for (const a of (assign ?? []) as unknown as {
-    university_id: string; team_scope: string | null; boas: { id: string; name: string; whatsapp_e164: string; active: boolean } | null;
-  }[]) {
-    const scope = (a.team_scope ?? "").trim().toLowerCase();
-    if (!a.boas?.active || !(scope === "" || scope === "all" || scope.includes("student"))) continue;
-    const list = staffByUni.get(a.university_id) ?? [];
-    if (!list.some((x) => x.boa_id === a.boas!.id)) {
-      list.push({ university_id: a.university_id, boa_id: a.boas.id, name: a.boas.name, whatsapp_e164: a.boas.whatsapp_e164 });
-    }
-    staffByUni.set(a.university_id, list);
-  }
+  const staffByUni = await eventRecipients(supabase, [...new Set(events.map((e) => e.university_id))]);
 
   // Reminders already recorded for these events.
   const done = new Set<string>();
@@ -135,7 +145,7 @@ export async function runEventNudges(
     for (const p of staff) {
       if (done.has(`${e.id}|${stage}|${p.boa_id}`)) { alreadyReminded++; continue; }
       rows.push({
-        event_id: e.id, boa_id: p.boa_id, stage, channel: "whatsapp", status: "queued",
+        event_id: e.id, boa_id: p.boa_id, stage, channel: "teams", status: "queued",
         whatsapp_e164: p.whatsapp_e164, message: nudgeMessage(stage, p.name, e, appUrl),
       });
       staffTouched.add(p.boa_id);

@@ -6,8 +6,12 @@ import { createClient } from "@/lib/supabase/server";
 import { requireAdmin, requireAppUser, requireUniversityAccess, isFullAdmin, READ_ONLY_MESSAGE } from "@/lib/auth";
 import { runEventSync, describeEventSync, recordEventSyncStatus } from "@/lib/eventSync";
 import { DETAIL_FIELDS, TRACKING_FIELDS, STAFF_REPORT_FIELDS, REPORT_TOTAL } from "@/lib/events";
-import { runEventNudges, describeNudges, recordNudgeRun, loadNudgeSettings } from "@/lib/eventNudges";
+import { runEventNudges, describeNudges, recordNudgeRun, loadNudgeSettings, eventRecipients } from "@/lib/eventNudges";
 import { batchesFromForm, sameBatches } from "@/lib/batches";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { postToTeams } from "@/lib/teams";
+import { loadTeamsSettings } from "@/lib/teamsSender";
+import { buildEventReportCard, eventWhen, inQuietWindow, isTaggableEmail, scrub } from "@/lib/teamsCard";
 
 // Event Reports actions. All return a message state (useActionState) instead of
 // throwing, so problems show inline — never the error page.
@@ -202,6 +206,70 @@ export async function runNudgesNow(_prev: EventFormState, fd: FormData): Promise
     if (!dryRun) await recordNudgeRun(supabase, "manual", false, message);
     return err(message);
   }
+}
+
+// ── Send now: one event's report reminder as a Teams card (full admin) ───────
+// Same recipients and card as the daily reminders; posted immediately (not via the
+// queue, so it never uses up the event's due / overdue reminder) and logged on
+// Admin → Teams. Respects the master switch, the university's toggle and quiet hours.
+export async function sendEventReportNow(_prev: EventFormState, fd: FormData): Promise<EventFormState> {
+  const me = await requireAdmin();
+  if (!isFullAdmin(me)) return err(READ_ONLY_MESSAGE);
+  const id = s(fd, "event_id");
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return err("Unknown event.");
+  const supabase = await createClient();
+  const { data: ev } = await supabase
+    .from("events")
+    .select("id, title, event_date, event_end_date, event_date_text, report_filled, university_id, universities(id, name, code)")
+    .eq("id", id)
+    .maybeSingle();
+  const e = ev as unknown as {
+    id: string; title: string | null; event_date: string | null; event_end_date: string | null; event_date_text: string | null;
+    report_filled: number; university_id: string | null; universities: { id: string; name: string; code: string } | null;
+  } | null;
+  if (!e) return err("Event not found.");
+  const uni = e.universities;
+  if (!uni) return err("This event isn't linked to a university, so there's no channel to post to.");
+  if (e.report_filled >= REPORT_TOTAL) return err("This event's report is already complete — no reminder needed.");
+
+  const admin = createAdminClient();
+  const t = await loadTeamsSettings(admin);
+  if (!t.enabled) return err("Teams reminders are switched off (Admin → Teams → Settings).");
+  if (inQuietWindow(t.quietStart, t.quietEnd)) return err(`It's quiet hours (${t.quietStart}–${t.quietEnd} IST) — nothing is posted to Teams until ${t.quietEnd}.`);
+  const { data: channel } = await admin.from("university_teams").select("enabled").eq("university_id", uni.id).maybeSingle();
+  if (!channel?.enabled) return err(`Teams reminders are switched off for ${uni.name} (Admin → Teams → Universities).`);
+  const { data: url, error: ue } = await admin.rpc("get_teams_webhook", { p_university_id: uni.id });
+  if (ue) return err("Couldn't read the webhook from the vault.");
+  if (!url) return err(`No Teams webhook saved for ${uni.name}.`);
+
+  const people = (await eventRecipients(supabase, [uni.id])).get(uni.id) ?? [];
+  if (!people.length) return err(`Nobody to remind at ${uni.name} — no active staff with “receive reminders” on (Student Engagement or all teams).`);
+  const tagged = people.filter((p) => isTaggableEmail(p.email));
+  const notTagged = people.filter((p) => !isTaggableEmail(p.email)).map((p) => p.name);
+
+  const res = await postToTeams(
+    url as string,
+    buildEventReportCard({
+      stage: "manual", university: uni.name, universityCode: uni.code, eventId: e.id, title: e.title, when: eventWhen(e),
+      filled: e.report_filled, tagged: tagged.map((p) => ({ name: p.name, email: p.email! })), notTagged,
+    }),
+  );
+  const message = scrub(res.message, 300);
+  await admin.from("teams_cards").insert({
+    kind: "event", university_id: uni.id, event_id: e.id, event_stage: "manual", ok: res.ok, http_status: res.status,
+    mentioned: tagged.length, not_tagged: notTagged.length, error: res.ok ? null : message, sent_by: me.email,
+  });
+  if (res.ok) await admin.from("university_teams").update({ last_error: null, last_error_at: null }).eq("university_id", uni.id);
+  else if (res.kind === "broken") await admin.from("university_teams").update({ last_error: message, last_error_at: new Date().toISOString() }).eq("university_id", uni.id);
+  revalidatePath("/admin/teams");
+  revalidatePath(`/admin/events/${e.id}`);
+
+  if (!res.ok) return err(`Teams didn't accept the card: ${message}`);
+  const names = tagged.map((p) => p.name).join(", ");
+  return ok(
+    `Report reminder posted to ${uni.name} ✓ — ${tagged.length ? `tagged ${names}` : "nobody could be tagged"}` +
+      `${notTagged.length ? ` · not tagged (no work email): ${notTagged.join(", ")}` : ""}.`,
+  );
 }
 
 // ── Bulk "Loaded to Zoho" (full admin) ───────────────────────────────────────

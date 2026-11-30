@@ -10,6 +10,7 @@ import {
   syncEventsNow,
   saveNudgeSettings,
   runNudgesNow,
+  sendEventReportNow,
   bulkSetZoho,
   type EventFormState,
   type EventSyncState,
@@ -305,6 +306,20 @@ export function RunNudgesButtons() {
           {pending ? "Working…" : "Queue reminders now"}
         </button>
       </div>
+      <Msg state={state} />
+    </form>
+  );
+}
+
+/** Send one event's report reminder to its university's Teams channel now (full admins). */
+export function SendReportNowButton({ eventId }: { eventId: string }) {
+  const [state, action, pending] = useActionState<EventFormState, FormData>(sendEventReportNow, {});
+  return (
+    <form action={action} className="space-y-2">
+      <input type="hidden" name="event_id" value={eventId} />
+      <button disabled={pending} className="rounded-full bg-ink px-4 py-2 font-ui text-sm font-semibold text-white hover:bg-accent disabled:opacity-60">
+        {pending ? "Posting…" : "Send report reminder now"}
+      </button>
       <Msg state={state} />
     </form>
   );

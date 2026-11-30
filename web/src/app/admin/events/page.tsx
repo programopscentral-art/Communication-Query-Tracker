@@ -304,7 +304,9 @@ export default async function AdminEvents({ searchParams }: { searchParams: Prom
                 <b className="text-ink">{nudgeSettings.after} days</b> after the event, and again (escalated) after{" "}
                 <b className="text-ink">{nudgeSettings.escalate} days</b> — for events in the last {nudgeSettings.lookback} days.
                 Each person gets at most one reminder per stage per event.{" "}
-                Queued reminders are delivered only while reminder sending is switched on.
+                Delivered by <b className="text-ink">Teams</b>: one card per event per stage in the university&apos;s channel, tagging those
+                staff, with an “Open report” button — only for universities switched on in Admin → Teams (others are skipped), never during
+                quiet hours, and not later than 24 h after queuing. To test one event, open it and use “Send report reminder now”.
               </p>
             </div>
             <span className={`rounded-full px-2.5 py-1 font-ui text-xs font-semibold ${nudgeSettings.enabled ? "bg-green-100 text-success" : "bg-line-soft text-muted"}`}>

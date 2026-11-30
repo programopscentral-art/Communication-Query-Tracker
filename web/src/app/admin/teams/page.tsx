@@ -33,7 +33,9 @@ type Card = {
   posted_at: string; kind: string; ok: boolean; http_status: number | null; mentioned: number; not_tagged: number;
   error: string | null; sent_by: string | null; offset_min: number | null; step: string | null;
   universities: { name: string } | null; tasks: { channel: string | null; content_type: string | null } | null;
+  event_stage: string | null; events: { title: string | null } | null;
 };
+const EVENT_STAGE_LABEL: Record<string, string> = { due: "report reminder", overdue: "report escalation", manual: "report reminder · Send now" };
 
 export default async function TeamsPage() {
   const full = isFullAdmin(await requireAdmin());
@@ -52,7 +54,7 @@ export default async function TeamsPage() {
     supabase.from("university_boas").select("university_id, receive_reminders, boas(id, name, email, active, designation)"),
     supabase
       .from("teams_cards")
-      .select("posted_at, kind, ok, http_status, mentioned, not_tagged, error, sent_by, offset_min, step, universities(name), tasks(channel, content_type)")
+      .select("posted_at, kind, ok, http_status, mentioned, not_tagged, error, sent_by, offset_min, step, event_stage, universities(name), tasks(channel, content_type), events(title)")
       .order("posted_at", { ascending: false })
       .limit(15),
     rj().eq("sent_via", "teams").eq("status", "sent"),
@@ -333,7 +335,9 @@ export default async function TeamsPage() {
                       · {c.universities?.name ?? "—"} ·{" "}
                       {c.kind === "test"
                         ? `test card${c.sent_by ? ` by ${c.sent_by}` : ""}`
-                        : `${[c.tasks?.channel, c.tasks?.content_type].filter(Boolean).join(" · ") || "post"} · ${reminderLabel(c.step, c.offset_min ?? 0)}`}{" "}
+                        : c.kind === "event"
+                          ? `${c.events?.title ?? "event"} · ${EVENT_STAGE_LABEL[c.event_stage ?? ""] ?? "report reminder"}${c.sent_by ? ` by ${c.sent_by}` : ""}`
+                          : `${[c.tasks?.channel, c.tasks?.content_type].filter(Boolean).join(" · ") || "post"} · ${reminderLabel(c.step, c.offset_min ?? 0)}`}{" "}
                       · {c.mentioned} tagged{c.not_tagged ? `, ${c.not_tagged} not tagged` : ""} · {fmtIST(c.posted_at)}
                       {c.http_status ? ` · HTTP ${c.http_status}` : ""}
                     </span>

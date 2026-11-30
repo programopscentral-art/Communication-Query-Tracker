@@ -1,14 +1,18 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
+  buildEventReportCard,
   buildReminderCard,
+  eventWhen,
   inQuietWindow,
   isTaggableEmail,
   NOT_TAGGED_REASON,
   scrub,
+  type EventStage,
   type PostResult,
 } from "@/lib/teamsCard";
 import { isStepKey, type StepKey } from "@/lib/reminderSteps";
+import { REPORT_TOTAL } from "@/lib/events";
 
 // Delivers due post reminders as Teams cards: ONE card per post per reminder
 // step, to the university's channel, @mentioning the staff that step tags.
@@ -29,6 +33,13 @@ import { isStepKey, type StepKey } from "@/lib/reminderSteps";
 //     lateness window (max 4 attempts); a revoked / switched-off webhook marks
 //     that university red on Admin → Teams and fails its cards for this run.
 // The webhook URL never leaves get_teams_webhook() → postToTeams().
+//
+// Event-report reminders (0049) — same queue and rules as the WhatsApp design:
+// rows queued daily at 10:00 IST (lib/eventNudges.ts), one card per event per
+// stage (due / overdue), @mentioning that stage's recipients, "Open report".
+// Skipped once the report is complete, the event is gone, the university's Teams
+// toggle is off / has no webhook, or the person is inactive. Queued rows wait out
+// quiet hours (as with WhatsApp) and expire 24 h after being queued.
 
 export type TeamsSettings = { enabled: boolean; quietStart: string; quietEnd: string; maxLateMin: number };
 
@@ -46,12 +57,24 @@ export type TaskRow = {
   universities: { id: string; name: string; code: string } | null;
 };
 export type StaffRow = { id: string; name: string; email: string | null; active: boolean };
+export type ClaimedNudge = { id: number; event_id: string; boa_id: string; stage: "due" | "overdue"; attempts: number };
+export type EventRow = {
+  id: string;
+  title: string | null;
+  event_date: string | null;
+  event_end_date: string | null;
+  event_date_text: string | null;
+  report_filled: number;
+  universities: { id: string; name: string; code: string } | null;
+};
 export type CardLog = {
-  kind: "reminder" | "test";
+  kind: "reminder" | "test" | "event";
   university_id: string;
   task_id: string | null;
   offset_min: number | null;
   step?: StepKey | null;
+  event_id?: string | null;
+  event_stage?: EventStage | null;
   ok: boolean;
   http_status: number | null;
   mentioned: number;
@@ -73,15 +96,21 @@ export interface TeamsStore {
   updateJobs(ids: string[], patch: Record<string, unknown>): Promise<void>;
   logCard(row: CardLog): Promise<string | null>;
   setChannelError(universityId: string, message: string | null): Promise<void>;
+  /** Event-report reminders (0049). */
+  claimNudges(limitGroups: number, maxAgeHours: number): Promise<ClaimedNudge[]>;
+  events(ids: string[]): Promise<EventRow[]>;
+  updateNudges(ids: number[], patch: Record<string, unknown>): Promise<void>;
 }
 
 export type Post = (url: string, payload: unknown) => Promise<PostResult>;
 
-export type Tally = { cards: number; cardsFailed: number; sent: number; notTagged: number; skipped: number; failed: number; retry: number };
+/** `reportCards` counts the event-report cards included in `cards`. */
+export type Tally = { cards: number; cardsFailed: number; sent: number; notTagged: number; skipped: number; failed: number; retry: number; reportCards: number };
 export type TeamsRunResult = { ran: boolean; note?: string; quiet?: boolean; quietSkipped?: number; tally: Tally; broken: string[] };
 
 const MAX_ATTEMPTS = 4;
 const GROUPS_PER_RUN = 20;
+const NUDGE_MAX_AGE_HOURS = 24; // same expiry as the WhatsApp design
 const CONCURRENCY = 3;
 const TIME_BUDGET_MS = 45_000;
 
@@ -119,7 +148,7 @@ export async function runTeamsSender(
   post: Post,
   clock: () => number = Date.now,
 ): Promise<TeamsRunResult> {
-  const tally: Tally = { cards: 0, cardsFailed: 0, sent: 0, notTagged: 0, skipped: 0, failed: 0, retry: 0 };
+  const tally: Tally = { cards: 0, cardsFailed: 0, sent: 0, notTagged: 0, skipped: 0, failed: 0, retry: 0, reportCards: 0 };
   const broken = new Map<string, string>(); // university id → message
   const done = (r: Omit<TeamsRunResult, "tally" | "broken">): TeamsRunResult => ({ ...r, tally, broken: [...broken.values()] });
 
@@ -131,9 +160,16 @@ export async function runTeamsSender(
   }
 
   const started = clock();
-  const claimed = await store.claim(GROUPS_PER_RUN, s.maxLateMin);
-  if (!claimed.length) return done({ ran: true });
+  const cleared = new Set<string>();
+  const urls = new Map<string, Promise<string | null>>();
+  const urlFor = (uni: string) => {
+    if (!urls.has(uni)) urls.set(uni, store.webhook(uni));
+    return urls.get(uni)!;
+  };
 
+  // ── Post reminders ─────────────────────────────────────────────────────────
+  const claimed = await store.claim(GROUPS_PER_RUN, s.maxLateMin);
+  if (claimed.length) {
   const [tasks, staff, wording] = await Promise.all([
     store.tasks([...new Set(claimed.map((j) => j.task_id))]),
     store.staff([...new Set(claimed.map((j) => j.boa_id))]),
@@ -142,12 +178,6 @@ export async function runTeamsSender(
   const taskById = new Map(tasks.map((t) => [t.id, t]));
   const staffById = new Map(staff.map((b) => [b.id, b]));
   const enabled = await store.enabledUniversities([...new Set(tasks.map((t) => t.university_id))]);
-  const cleared = new Set<string>();
-  const urls = new Map<string, Promise<string | null>>();
-  const urlFor = (uni: string) => {
-    if (!urls.has(uni)) urls.set(uni, store.webhook(uni));
-    return urls.get(uni)!;
-  };
 
   const skip = async (jobs: ClaimedJob[], reason: string) => {
     if (!jobs.length) return;
@@ -267,15 +297,146 @@ export async function runTeamsSender(
     }
     return fail(active, message); // rejected (e.g. HTTP 400)
   });
+  }
+
+  // ── Event-report reminders (0049) ──────────────────────────────────────────
+  if (clock() - started <= TIME_BUDGET_MS) await sendReportReminders(store, post, clock, started, tally, broken, cleared, urlFor);
 
   return done({ ran: true });
+}
+
+async function sendReportReminders(
+  store: TeamsStore,
+  post: Post,
+  clock: () => number,
+  started: number,
+  tally: Tally,
+  broken: Map<string, string>,
+  cleared: Set<string>,
+  urlFor: (uni: string) => Promise<string | null>,
+) {
+  const claimed = await store.claimNudges(GROUPS_PER_RUN, NUDGE_MAX_AGE_HOURS);
+  if (!claimed.length) return;
+  const [events, staff] = await Promise.all([
+    store.events([...new Set(claimed.map((n) => n.event_id))]),
+    store.staff([...new Set(claimed.map((n) => n.boa_id))]),
+  ]);
+  const eventById = new Map(events.map((e) => [e.id, e]));
+  const staffById = new Map(staff.map((b) => [b.id, b]));
+  const enabled = await store.enabledUniversities([...new Set(events.map((e) => e.universities?.id).filter((x): x is string => !!x))]);
+
+  const skip = async (rows: ClaimedNudge[], reason: string) => {
+    if (!rows.length) return;
+    await store.updateNudges(rows.map((n) => n.id), { status: "skipped", error: reason, claimed_at: null });
+    tally.skipped += rows.length;
+  };
+  const fail = async (rows: ClaimedNudge[], message: string) => {
+    if (!rows.length) return;
+    await store.updateNudges(rows.map((n) => n.id), { status: "failed", error: message, claimed_at: null });
+    tally.failed += rows.length;
+  };
+
+  // One card per event per stage.
+  const groups = new Map<string, ClaimedNudge[]>();
+  for (const n of claimed) {
+    const k = `${n.event_id}|${n.stage}`;
+    groups.set(k, [...(groups.get(k) ?? []), n]);
+  }
+
+  await pool([...groups.values()], CONCURRENCY, async (rows) => {
+    if (clock() - started > TIME_BUDGET_MS) {
+      await store.updateNudges(rows.map((n) => n.id), { status: "queued", claimed_at: null, attempts: Math.max(0, rows[0].attempts - 1) });
+      return;
+    }
+    const e = eventById.get(rows[0].event_id);
+    const uni = e?.universities;
+    if (!e || !uni) return skip(rows, "Event no longer exists");
+    if (e.report_filled >= REPORT_TOTAL) return skip(rows, "Report already complete");
+    if (!enabled.has(uni.id)) return skip(rows, `Teams reminders are off for ${uni.name}`);
+    if (broken.has(uni.id)) return fail(rows, broken.get(uni.id)!);
+    const url = await urlFor(uni.id);
+    if (!url) return skip(rows, `No Teams webhook saved for ${uni.name}`);
+
+    const active = rows.filter((n) => staffById.get(n.boa_id)?.active);
+    await skip(rows.filter((n) => !staffById.get(n.boa_id)?.active), "Staff member is inactive");
+    if (!active.length) return;
+    const person = (n: ClaimedNudge) => staffById.get(n.boa_id)!;
+    const tagged = active.filter((n) => isTaggableEmail(person(n).email));
+    const untagged = active.filter((n) => !isTaggableEmail(person(n).email));
+
+    const stage = rows[0].stage;
+    const res = await post(
+      url,
+      buildEventReportCard({
+        stage,
+        university: uni.name,
+        universityCode: uni.code,
+        eventId: e.id,
+        title: e.title,
+        when: eventWhen(e),
+        filled: e.report_filled,
+        tagged: tagged.map((n) => ({ name: person(n).name, email: person(n).email! })),
+        notTagged: untagged.map((n) => person(n).name),
+      }),
+    );
+    const message = scrub(res.message, 300);
+    const cardId = await store.logCard({
+      kind: "event",
+      university_id: uni.id,
+      task_id: null,
+      offset_min: null,
+      event_id: e.id,
+      event_stage: stage,
+      ok: res.ok,
+      http_status: res.status,
+      mentioned: tagged.length,
+      not_tagged: untagged.length,
+      error: res.ok ? null : message,
+    });
+
+    if (res.ok) {
+      tally.cards++;
+      tally.reportCards++;
+      if (!cleared.has(uni.id)) {
+        cleared.add(uni.id);
+        await store.setChannelError(uni.id, null);
+      }
+      const now = new Date(clock()).toISOString();
+      if (tagged.length) {
+        await store.updateNudges(tagged.map((n) => n.id), { status: "sent", channel: "teams", teams_card_id: cardId, sent_at: now, error: null, claimed_at: null });
+        tally.sent += tagged.length;
+      }
+      if (untagged.length) {
+        await store.updateNudges(untagged.map((n) => n.id), { status: "skipped", channel: "teams", teams_card_id: cardId, error: NOT_TAGGED_REASON, claimed_at: null });
+        tally.notTagged += untagged.length;
+      }
+      return;
+    }
+
+    tally.cardsFailed++;
+    if (res.kind === "broken") {
+      broken.set(uni.id, `${uni.name}: ${message}`);
+      await store.setChannelError(uni.id, message);
+      return fail(active, message);
+    }
+    if (res.kind === "retry") {
+      await fail(active.filter((n) => n.attempts >= MAX_ATTEMPTS), `${message} (gave up after ${MAX_ATTEMPTS} tries)`);
+      const again = active.filter((n) => n.attempts < MAX_ATTEMPTS);
+      if (again.length) {
+        await store.updateNudges(again.map((n) => n.id), { status: "queued", error: message, claimed_at: null });
+        tally.retry += again.length;
+      }
+      return;
+    }
+    return fail(active, message);
+  });
 }
 
 export function describeTeamsRun(r: TeamsRunResult): string {
   if (!r.ran) return r.note ?? "Nothing to do.";
   if (r.quiet) return `Quiet hours — ${r.quietSkipped ?? 0} reminder${r.quietSkipped === 1 ? "" : "s"} skipped, nothing sent.`;
   const t = r.tally;
-  const bits = [`${t.cards} card${t.cards === 1 ? "" : "s"} posted (${t.sent} tagged)`];
+  const bits = [`${t.cards} card${t.cards === 1 ? "" : "s"} posted (${t.sent} tagged)${t.reportCards ? ` incl. ${t.reportCards} report reminder${t.reportCards === 1 ? "" : "s"}` : ""}`];
   if (t.notTagged) bits.push(`${t.notTagged} not tagged (no valid email)`);
   if (t.cardsFailed) bits.push(`${t.cardsFailed} card${t.cardsFailed === 1 ? "" : "s"} failed`);
   if (t.failed) bits.push(`${t.failed} reminder${t.failed === 1 ? "" : "s"} failed`);
@@ -350,6 +511,24 @@ export function supabaseTeamsStore(supabase: DB): TeamsStore {
         .from("university_teams")
         .update(message ? { last_error: message, last_error_at: new Date().toISOString() } : { last_error: null, last_error_at: null })
         .eq("university_id", universityId);
+    },
+    async claimNudges(limitGroups, maxAgeHours) {
+      return must(await supabase.rpc("claim_teams_event_nudges", { p_limit_groups: limitGroups, p_max_age_hours: maxAgeHours }), "claim report reminders") ?? [];
+    },
+    async events(ids) {
+      if (!ids.length) return [];
+      return must(
+        await supabase
+          .from("events")
+          .select("id, title, event_date, event_end_date, event_date_text, report_filled, universities(id, name, code)")
+          .in("id", ids),
+        "read events",
+      ) as unknown as EventRow[];
+    },
+    async updateNudges(ids, patch) {
+      if (!ids.length) return;
+      const r = await supabase.from("event_nudges").update(patch).in("id", ids);
+      if (r.error) throw new Error(`Couldn't update report reminders: ${r.error.message}`);
     },
   };
 }

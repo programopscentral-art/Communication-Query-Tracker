@@ -5,6 +5,7 @@
 import { ALLOWED_DOMAIN } from "@/lib/constants";
 import { formatBatches } from "@/lib/batches";
 import { APP_URL, fmtShortIST } from "@/lib/whatsappMessages";
+import { fmtEventDate, REPORT_TOTAL } from "@/lib/events";
 
 // ── Webhook URL ──────────────────────────────────────────────────────────────
 // Must match set_teams_webhook() in migration 0037 (the database re-checks it).
@@ -217,4 +218,65 @@ export function buildTestCard(d: { university: string; sentBy: string; tag: Card
     },
   ];
   return message(body, [{ type: "Action.OpenUrl", title: "Open PingBoard", url: `${APP_URL}/admin/teams` }], m.entities);
+}
+
+// ── Event-report reminders (0049) ────────────────────────────────────────────
+export type EventStage = "due" | "overdue" | "manual";
+
+export function eventUrl(universityCode: string, eventId: string): string {
+  return `${APP_URL}/u/${encodeURIComponent(universityCode)}/events/${encodeURIComponent(eventId)}`;
+}
+
+/** "06 Nov 2026" or "06 Nov 2026 – 08 Nov 2026"; falls back to the sheet's text. */
+export function eventWhen(e: { event_date: string | null; event_end_date: string | null; event_date_text?: string | null }): string {
+  if (e.event_end_date && e.event_end_date !== e.event_date) return `${fmtEventDate(e.event_date)} – ${fmtEventDate(e.event_end_date)}`;
+  return fmtEventDate(e.event_date) || e.event_date_text || "";
+}
+
+export type EventCardInput = {
+  stage: EventStage;
+  university: string;
+  universityCode: string;
+  eventId: string;
+  title: string | null;
+  when: string;
+  filled: number;
+  tagged: CardPerson[];
+  notTagged: string[];
+};
+
+/** ONE card per event per stage, @mentioning everyone that stage reminds, with "Open report". */
+export function buildEventReportCard(d: EventCardInput) {
+  const m = mentions(d.tagged);
+  const title = plainText(d.title ?? "") || "Event";
+  const heading =
+    d.stage === "overdue" ? "⚠️ Overdue: event report still pending" : d.stage === "manual" ? "📝 Event report reminder" : "📝 Event report pending";
+  const ask = `the report for this event is still pending — ${d.filled}/${REPORT_TOTAL} key fields filled. Please complete it in PingBoard.`;
+  const body: unknown[] = [
+    { type: "TextBlock", text: heading, weight: "Bolder", size: "Medium", wrap: true },
+    { type: "TextBlock", text: `${title} · ${d.when || "date not set"} · ${d.university}`, isSubtle: true, spacing: "None", wrap: true },
+    m.entities.length
+      ? { type: "TextBlock", text: `${m.text} ${ask}`, wrap: true }
+      : { type: "TextBlock", text: "No one could be tagged for this event — please check the staff emails on the Staff page.", color: "Attention", wrap: true },
+    {
+      type: "FactSet",
+      facts: [
+        { title: "University", value: d.university },
+        { title: "Event", value: title },
+        { title: "Date", value: d.when || "—" },
+        { title: "Report", value: `${d.filled}/${REPORT_TOTAL} key fields filled` },
+      ],
+    },
+  ];
+  if (d.stage === "manual") body.push({ type: "TextBlock", text: "Sent manually from PingBoard (Send now).", isSubtle: true, size: "Small", wrap: true });
+  if (d.notTagged.length) {
+    body.push({
+      type: "TextBlock",
+      text: `Not tagged (no valid @${ALLOWED_DOMAIN} email on the Staff page): ${d.notTagged.map(cleanName).join(", ")}`,
+      isSubtle: true,
+      size: "Small",
+      wrap: true,
+    });
+  }
+  return message(body, [{ type: "Action.OpenUrl", title: "Open report", url: eventUrl(d.universityCode, d.eventId) }], m.entities);
 }

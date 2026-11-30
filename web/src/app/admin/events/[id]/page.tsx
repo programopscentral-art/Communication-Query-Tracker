@@ -5,9 +5,9 @@ import { createClient } from "@/lib/supabase/server";
 import { Reveal } from "@/components/ui/Reveal";
 import { ViewInSheet } from "@/components/ViewInSheet";
 import { ReportBadge, ReportMeter, DetailsCard, EventWhen } from "@/components/events/EventBits";
-import { EventDetailsForm, EventReportForm, DeleteEventButton } from "@/components/events/EventForms";
+import { EventDetailsForm, EventReportForm, DeleteEventButton, SendReportNowButton } from "@/components/events/EventForms";
 import { loadEventOptions } from "@/lib/eventOptions";
-import { periodLabel, DESCRIPTION_FIELD } from "@/lib/events";
+import { periodLabel, DESCRIPTION_FIELD, REPORT_TOTAL } from "@/lib/events";
 import { fmtIST } from "@/lib/format";
 
 export default async function AdminEvent({
@@ -119,6 +119,20 @@ export default async function AdminEvent({
           </p>
         )}
       </Reveal>
+
+      {/* report reminder via Teams (full admins) */}
+      {canEdit && uni && (ev.report_filled ?? 0) < REPORT_TOTAL && (
+        <Reveal delay={0.12} className="mt-8">
+          <div className="card p-6">
+            <h2 className="font-ui text-sm font-semibold text-ink">Report reminder</h2>
+            <p className="mt-1 mb-4 font-ui text-xs text-muted">
+              Posts one card to {uni.name}&apos;s Teams channel now, tagging the same staff the daily reminders go to, with an “Open report”
+              button. It doesn&apos;t use up the event&apos;s scheduled reminders. Needs Teams switched on for {uni.name}; not during quiet hours.
+            </p>
+            <SendReportNowButton eventId={ev.id} />
+          </div>
+        </Reveal>
+      )}
     </div>
   );
 }
