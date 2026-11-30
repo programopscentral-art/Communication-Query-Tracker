@@ -1,15 +1,20 @@
 import { requireAdmin, isFullAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { setDataSourceMode } from "@/app/actions";
+import { loadDataSourceAccess, onlyLine, MODE_LABEL } from "@/lib/dataSource";
 import { Reveal } from "@/components/ui/Reveal";
 import { SyncNowButton } from "./SyncNowButton";
+import { SwitchModeButton, AddDataSourceAdminForm, RemoveDataSourceAdminButton } from "./DataSourceForms";
 
 // Give the on-demand sync headroom (first full pull can take a while).
 export const maxDuration = 60;
 
 export default async function DataSource() {
-  const canEdit = isFullAdmin(await requireAdmin());
+  // Full admins may "Sync now" (it never changes the mode); only the allow-list
+  // (0048) may switch the mode or change the list — the database enforces both.
+  const fullAdmin = isFullAdmin(await requireAdmin());
   const supabase = await createClient();
+  const access = await loadDataSourceAccess(supabase);
+  const canSwitch = fullAdmin && access.canChange;
   const { data } = await supabase
     .from("app_settings")
     .select("data_source_mode, last_sheet_sync_at, last_sheet_sync_ok, last_sheet_sync_message, last_sheet_sync_source")
@@ -39,6 +44,11 @@ export default async function DataSource() {
           Choose what drives the app. Switching never deletes data — it only decides who is the
           source of truth going forward.
         </p>
+        {!canSwitch && (
+          <p className="mt-4 rounded-xl border border-line bg-canvas px-4 py-3 font-ui text-sm text-ink">
+            Current data source: <b>{MODE_LABEL[mode]}</b>. {onlyLine(access.names)}
+          </p>
+        )}
       </Reveal>
 
       <Reveal delay={0.06} className="mt-8">
@@ -51,16 +61,16 @@ export default async function DataSource() {
             desc="The tracker sheet is the source of truth. Imports sync Sheet → app. On a duplicate, the Sheet version wins."
             count={sheetCount ?? 0}
             countLabel="sheet-sourced entries"
-            canEdit={canEdit}
-            footer={mode === "sheet" ? (
+            canSwitch={canSwitch}
+            footer={
               <>
-                <SyncStatus last={last} />
-                {canEdit && <SyncNowButton />}
+                <SyncStatus last={last} paused={mode !== "sheet"} />
+                {fullAdmin && mode === "sheet" && <SyncNowButton />}
               </>
-            ) : null}
+            }
           />
           <ModeCard
-            canEdit={canEdit}
+            canSwitch={canSwitch}
             active={mode === "ui"}
             mode="ui"
             title="This app (UI)"
@@ -69,6 +79,40 @@ export default async function DataSource() {
             count={uiCount ?? 0}
             countLabel="UI-authored entries"
           />
+        </div>
+      </Reveal>
+
+      <Reveal delay={0.08} className="mt-8">
+        <div className="card p-6">
+          <p className="eyebrow mb-2">Who can change the data source</p>
+          {access.loadError ? (
+            <p className="font-ui text-sm text-danger">The list couldn&apos;t be loaded.</p>
+          ) : (
+            <ul className="divide-y divide-line-soft">
+              {access.admins.map((a) => (
+                <li key={a.email} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
+                  <span className="font-ui text-sm">
+                    <span className="font-semibold text-ink">{a.display_name}</span>{" "}
+                    <span className="text-muted">· {a.email}</span>
+                  </span>
+                  {canSwitch && (
+                    <RemoveDataSourceAdminButton email={a.email} name={a.display_name} disabled={access.admins.length <= 1} />
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {canSwitch ? (
+            <>
+              <AddDataSourceAdminForm />
+              <p className="mt-3 font-ui text-xs text-muted">
+                Only people on this list can switch the data source or change the list. Only full admins who have signed in can be
+                added, and the list can never be empty. Every change is recorded in History.
+              </p>
+            </>
+          ) : (
+            <p className="mt-3 font-ui text-xs text-muted">Only people on this list can switch the data source or change the list.</p>
+          )}
         </div>
       </Reveal>
 
@@ -98,11 +142,19 @@ function ago(iso: string): string {
   return `${Math.round(h / 24)} d ago`;
 }
 
-function SyncStatus({ last }: { last: { at: string; ok: boolean; message: string; source: string } | null }) {
+function SyncStatus({ last, paused }: { last: { at: string; ok: boolean; message: string; source: string } | null; paused: boolean }) {
   if (!last) {
     return (
       <p className="mt-4 rounded-xl border border-dashed border-line px-3 py-2 font-ui text-xs text-muted">
         No sync recorded yet.
+      </p>
+    );
+  }
+  if (paused) {
+    return (
+      <p className="mt-4 rounded-xl border border-line bg-canvas px-3 py-2 font-ui text-xs text-muted">
+        <span className="font-semibold text-ink">Sync paused</span> (UI mode) · last sync {ago(last.at)}:{" "}
+        {last.ok ? last.message : `Failed — ${last.message}`}
       </p>
     );
   }
@@ -122,7 +174,7 @@ function SyncStatus({ last }: { last: { at: string; ok: boolean; message: string
 }
 
 function ModeCard({
-  canEdit,
+  canSwitch,
   active,
   mode,
   title,
@@ -132,7 +184,7 @@ function ModeCard({
   countLabel,
   footer,
 }: {
-  canEdit: boolean;
+  canSwitch: boolean;
   active: boolean;
   mode: "sheet" | "ui";
   title: string;
@@ -153,14 +205,7 @@ function ModeCard({
       <p className="mt-3 font-ui text-xs text-muted">
         <span className="text-lg font-bold text-ink">{count.toLocaleString("en-IN")}</span> {countLabel}
       </p>
-      {!active && canEdit && (
-        <form action={setDataSourceMode} className="mt-4">
-          <input type="hidden" name="mode" value={mode} />
-          <button className="w-full rounded-full bg-ink px-5 py-2.5 font-ui text-sm font-semibold text-white transition-colors hover:bg-accent">
-            Switch to {title}
-          </button>
-        </form>
-      )}
+      {!active && canSwitch && <SwitchModeButton mode={mode} title={title} />}
       {footer}
     </div>
   );

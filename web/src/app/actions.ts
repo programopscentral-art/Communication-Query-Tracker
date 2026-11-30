@@ -609,12 +609,4 @@ export async function createTaskEntry(formData: FormData) {
   redirect("/admin/schedule");
 }
 
-/** Flip the source of truth: 'sheet' (import shows) or 'ui' (authoring on). */
-export async function setDataSourceMode(formData: FormData) {
-  await requireWriteAdmin();
-  const supabase = await createClient();
-  const mode = s(formData, "mode") === "ui" ? "ui" : "sheet";
-  const { error } = await supabase.from("app_settings").update({ data_source_mode: mode }).eq("id", 1);
-  if (error) throw new Error(error.message);
-  revalidatePath("/admin/data-source");
-}
+// Switching the data source moved to app/data-source-actions.ts (allow-list, 0048).

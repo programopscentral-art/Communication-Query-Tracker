@@ -7,7 +7,12 @@ export type Changes = {
   actual_publish_date?: Change;
   edited?: string[];
   deleted?: { university?: string; channel?: string; content_type?: string; message?: string };
+  // 0048: Admin → Source
+  data_source_mode?: Change;
+  data_source_admin?: { change?: "added" | "removed"; email?: string; name?: string };
 };
+
+const SOURCE_LABEL: Record<string, string> = { sheet: "Google Sheet", ui: "This app (UI)" };
 
 const FIELD_LABEL: Record<string, string> = {
   team: "team", update_type: "update type", category: "category", priority: "priority",
@@ -20,6 +25,15 @@ const FIELD_LABEL: Record<string, string> = {
 export function describeChange(changes: Changes | null): string[] {
   if (!changes) return [];
   const out: string[] = [];
+  if (changes.data_source_mode) {
+    const f = String(changes.data_source_mode.from), t = String(changes.data_source_mode.to);
+    return [`🔀 Data source: ${SOURCE_LABEL[f] ?? f} → ${SOURCE_LABEL[t] ?? t}`];
+  }
+  if (changes.data_source_admin) {
+    const a = changes.data_source_admin;
+    const who = a.name || a.email || "someone";
+    return [a.change === "removed" ? `➖ Removed ${who} from who can change the data source` : `➕ ${who} can now change the data source`];
+  }
   if (changes.deleted) {
     out.push(`🗑️ Deleted task${changes.deleted.university ? ` — ${changes.deleted.university}` : ""}`);
     return out;
