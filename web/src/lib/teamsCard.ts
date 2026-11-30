@@ -115,7 +115,8 @@ function mentions(people: CardPerson[]) {
     const name = cleanName(p.name);
     return { type: "mention", text: `<at>${name}</at>`, mentioned: { id: p.email.trim().toLowerCase(), name } };
   });
-  return { text: entities.map((e) => e.text).join(" "), entities };
+  // "<at>A</at>, <at>B</at>": comma-separated in the visible text; each <at> still matches its entity, so everyone is notified.
+  return { text: entities.map((e) => e.text).join(", "), entities };
 }
 
 function message(body: unknown[], actions: unknown[], entities: unknown[]) {
