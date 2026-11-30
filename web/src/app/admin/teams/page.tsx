@@ -5,8 +5,8 @@ import { istWindow } from "@/lib/time";
 import { inQuietWindow, isTaggableEmail } from "@/lib/teamsCard";
 import { Reveal } from "@/components/ui/Reveal";
 import { ReadOnlyNotice } from "@/components/ReadOnlyNotice";
-import { TeamsSettingsForm, UniversityToggle, WebhookForm, RemoveWebhookButton, TestCardForm, ReminderStepsForm } from "./TeamsForms";
-import { STEP_COLUMNS, reminderLabel, roleOf, type ReminderStep } from "@/lib/reminderSteps";
+import { TeamsSettingsForm, UniversityToggle, WebhookForm, RemoveWebhookButton, TestCardForm, ReminderStepsForm, SettingsDropdown } from "./TeamsForms";
+import { STEP_COLUMNS, reminderLabel, roleOf, scheduleSummary, type ReminderStep } from "@/lib/reminderSteps";
 
 export const dynamic = "force-dynamic";
 
@@ -185,42 +185,41 @@ export default async function TeamsPage() {
         </div>
       </Reveal>
 
-      {/* settings */}
+      {/* settings: master switch, then two dropdowns — Quiet hours, Reminder schedule */}
       <Reveal delay={0.07} className="mt-6">
         <div className="card p-6">
           <h2 className="mb-4 font-ui text-sm font-semibold text-ink">Settings</h2>
           {full ? (
             <TeamsSettingsForm settings={settings} />
           ) : (
-            <div className="space-y-2 font-ui text-sm text-muted">
+            <div className="space-y-4 font-ui text-sm text-muted">
               <p>Teams reminders: <b className="text-ink">{settings.enabled ? "On" : "Off"}</b></p>
-              <p>Quiet hours: {settings.quietStart}–{settings.quietEnd} IST · skip if late by more than {settings.maxLateMin} min</p>
-              <ReadOnlyNotice what="change Teams settings" className="mt-3" />
+              <SettingsDropdown title="Quiet hours" summary={`${settings.quietStart}–${settings.quietEnd} IST · skip if late by more than ${settings.maxLateMin} min`}>
+                <p>
+                  Nothing is sent between {settings.quietStart} and {settings.quietEnd} IST. A reminder more than {settings.maxLateMin} min late is skipped.
+                </p>
+              </SettingsDropdown>
             </div>
           )}
-        </div>
-      </Reveal>
 
-      {/* reminder schedule */}
-      <Reveal delay={0.08} className="mt-6">
-        <div className="card p-6">
-          <h2 className="font-ui text-sm font-semibold text-ink">Reminder schedule</h2>
-          <p className="mt-1 mb-4 font-ui text-xs text-muted">
-            Every post gets these steps while its status is <b>pending</b> — any other status (published, blocked, restricted, in progress)
-            stops the rest. A step whose time had already passed when the post arrived is skipped; the later steps still run.
-            Cards show the post details and the @tags automatically.
-            {lastEdit?.updated_by && (
-              <> Last changed {fmtIST(lastEdit.updated_at ?? null)} by {lastEdit.updated_by}.</>
-            )}
-          </p>
-          {steps.length === 0 ? (
-            <p className="font-ui text-sm text-danger">The reminder schedule couldn&apos;t be loaded.</p>
-          ) : (
-            <>
-              <ReminderStepsForm steps={steps} readOnly={!full} />
-              {!full && <ReadOnlyNotice what="change the reminder schedule" className="mt-3" />}
-            </>
-          )}
+          <div className="mt-5">
+            <SettingsDropdown title="Reminder schedule" summary={steps.length ? scheduleSummary(steps) : "Couldn’t be loaded"}>
+              <p className="mb-4 font-ui text-xs text-muted">
+                Every post gets these steps while its status is <b>pending</b> — any other status (published, blocked, restricted, in progress)
+                stops the rest. A step whose time had already passed when the post arrived is skipped; the later steps still run.
+                Cards show the post details and the @tags automatically.
+                {lastEdit?.updated_by && (
+                  <> Last changed {fmtIST(lastEdit.updated_at ?? null)} by {lastEdit.updated_by}.</>
+                )}
+              </p>
+              {steps.length === 0 ? (
+                <p className="font-ui text-sm text-danger">The reminder schedule couldn&apos;t be loaded.</p>
+              ) : (
+                <ReminderStepsForm steps={steps} readOnly={!full} />
+              )}
+            </SettingsDropdown>
+          </div>
+          {!full && <ReadOnlyNotice what="change Teams settings or the reminder schedule" className="mt-4" />}
         </div>
       </Reveal>
 

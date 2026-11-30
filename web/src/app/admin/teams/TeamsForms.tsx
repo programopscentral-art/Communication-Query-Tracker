@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState, startTransition, type FormEvent } from "react";
+import { useActionState, useEffect, useRef, useState, startTransition, type FormEvent, type ReactNode } from "react";
 import {
   saveTeamsSettings,
   saveTeamsWebhook,
@@ -35,11 +35,32 @@ function Msg({ state }: { state: TeamsFormState }) {
 
 const label = "mb-1 block font-ui text-[10px] uppercase tracking-wider text-muted";
 
+/** A collapsible block inside the Settings card; the closed row shows the current values. */
+export function SettingsDropdown({ title, summary, children }: { title: string; summary: string; children: ReactNode }) {
+  return (
+    <details className="group rounded-xl border border-line">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
+        <span className="min-w-0">
+          <span className="block font-ui text-sm font-semibold text-ink">{title}</span>
+          <span className="block truncate font-ui text-xs text-muted">{summary}</span>
+        </span>
+        <span aria-hidden className="shrink-0 font-ui text-xs text-muted transition-transform group-open:rotate-180">▾</span>
+      </summary>
+      <div className="border-t border-line px-4 py-4">{children}</div>
+    </details>
+  );
+}
+
 export function TeamsSettingsForm({ settings }: { settings: { enabled: boolean; quietStart: string; quietEnd: string; maxLateMin: number } }) {
   const [state, action, pending] = useActionState<TeamsFormState, FormData>(saveTeamsSettings, {});
   const [enabled, setEnabled] = useState(settings.enabled);
   return (
-    <form onSubmit={keepValues(action)} className="space-y-5">
+    <form
+      onSubmit={keepValues(action)}
+      // An invalid field inside a closed dropdown can't show its message — open the dropdown first.
+      onInvalidCapture={(e) => (e.target as HTMLElement).closest("details")?.setAttribute("open", "")}
+      className="space-y-5"
+    >
       <label className="flex items-start gap-3">
         <input type="checkbox" name="enabled" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[var(--color-accent)]" />
         <span>
@@ -49,6 +70,10 @@ export function TeamsSettingsForm({ settings }: { settings: { enabled: boolean; 
           </span>
         </span>
       </label>
+      <SettingsDropdown
+        title="Quiet hours"
+        summary={`${settings.quietStart}–${settings.quietEnd} IST · skip if late by more than ${settings.maxLateMin} min`}
+      >
       <div className="grid gap-4 sm:grid-cols-3">
         <label className="block">
           <span className={label}>Quiet hours from (IST)</span>
@@ -66,6 +91,8 @@ export function TeamsSettingsForm({ settings }: { settings: { enabled: boolean; 
           </div>
         </label>
       </div>
+      <p className="mt-3 font-ui text-xs text-muted">Saved with “Save settings” below, together with the master switch.</p>
+      </SettingsDropdown>
       {enabled && !settings.enabled && (
         <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 font-ui text-xs text-amber-900">
           <b>Before switching on:</b> send a test card to each university you turned on, and one that tags someone who is <i>not</i> in the team.
