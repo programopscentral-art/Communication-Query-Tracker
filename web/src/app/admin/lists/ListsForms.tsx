@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState, type ReactNode } from "react";
 import {
   renameUniversity,
   setUniversityHidden,
@@ -17,6 +17,41 @@ function Msg({ state }: { state: ListsState }) {
   return null;
 }
 const btn = "rounded-full border border-line px-3 py-1 font-ui text-xs font-semibold text-ink hover:border-accent disabled:opacity-50";
+
+/** A section's rows with a search box on top; the list scrolls inside its card. */
+export function SearchableList({ label, placeholder, items }: {
+  label: string;
+  placeholder: string;
+  items: { key: string; search: string; node: ReactNode }[];
+}) {
+  const [q, setQ] = useState("");
+  const k = q.trim().toLowerCase();
+  const shown = k ? items.filter((i) => i.search.includes(k)) : items;
+  return (
+    <>
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <input
+          type="search"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder={placeholder}
+          aria-label={label}
+          className="filter-input w-full sm:max-w-sm"
+        />
+        <span className="font-ui text-xs text-muted" aria-live="polite">
+          {k ? `${shown.length} of ${items.length}` : `${items.length} total`}
+        </span>
+      </div>
+      <div className="card max-h-[32rem] divide-y divide-line-soft overflow-y-auto overscroll-contain">
+        {shown.length ? (
+          shown.map((i) => <div key={i.key}>{i.node}</div>)
+        ) : (
+          <p className="p-4 font-ui text-sm text-muted">Nothing matches “{q.trim()}”.</p>
+        )}
+      </div>
+    </>
+  );
+}
 
 export function RenameForm({ kind, id, current }: { kind: "university" | "batch"; id: string; current: string }) {
   const [state, action, pending] = useActionState<ListsState, FormData>(kind === "university" ? renameUniversity : renameBatch, {});

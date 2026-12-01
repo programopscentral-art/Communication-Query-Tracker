@@ -3,7 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { Reveal } from "@/components/ui/Reveal";
 import { ReadOnlyNotice } from "@/components/ReadOnlyNotice";
 import { ALL_BATCHES } from "@/lib/batches";
-import { RenameForm, HideButton, DeleteForm } from "./ListsForms";
+import { RenameForm, HideButton, DeleteForm, SearchableList } from "./ListsForms";
 
 // Admin → Lists (0054): universities and batches. Full admins rename / hide / delete;
 // read-only admins view. Every change is recorded in History.
@@ -62,13 +62,18 @@ export default async function ListsPage() {
         <>
           <Reveal delay={0.04} className="mt-8">
             <h2 className="mb-3 font-ui text-sm font-semibold text-ink">Universities ({(unis ?? []).length})</h2>
-            <div className="card divide-y divide-line-soft">
-              {((unis ?? []) as Uni[]).map((u) => {
+            <SearchableList
+              label="Search universities"
+              placeholder="Search by name, board code or alias"
+              items={((unis ?? []) as Uni[]).map((u) => {
                 const use = uniUsage.get(u.id) ?? {};
                 const inUse = inUseText(use, UNI_IN_USE);
                 const aliases = (u.aliases ?? []).filter((a) => a !== u.name);
-                return (
-                  <div key={u.id} className="grid gap-3 p-4 lg:grid-cols-[1.2fr_1.5fr_auto]">
+                return {
+                  key: u.id,
+                  search: [u.name, u.code, ...aliases, u.hidden ? "hidden" : ""].join(" ").toLowerCase(),
+                  node: (
+                  <div className="grid gap-3 p-4 lg:grid-cols-[1.2fr_1.5fr_auto]">
                     <div className="min-w-0">
                       <p className="font-ui text-sm font-semibold text-ink">
                         {u.name} <span className="font-normal text-muted">· /u/{u.code}</span>
@@ -85,20 +90,26 @@ export default async function ListsPage() {
                       </div>
                     )}
                   </div>
-                );
+                  ),
+                };
               })}
-            </div>
+            />
           </Reveal>
 
           <Reveal delay={0.06} className="mt-8">
             <h2 className="mb-1 font-ui text-sm font-semibold text-ink">Batches ({(batches ?? []).length})</h2>
             <p className="mb-3 font-ui text-xs text-muted">“{ALL_BATCHES}” means every batch and isn&apos;t in this list — it can&apos;t be renamed or deleted.</p>
-            <div className="card divide-y divide-line-soft">
-              {((batches ?? []) as Batch[]).map((b) => {
+            <SearchableList
+              label="Search batches"
+              placeholder="Search by batch name or old name"
+              items={((batches ?? []) as Batch[]).map((b) => {
                 const use = batchUsage.get(b.value) ?? {};
                 const inUse = inUseText(use, ["posts", "events"]);
-                return (
-                  <div key={b.value} className="grid gap-3 p-4 lg:grid-cols-[1.2fr_1.5fr_auto]">
+                return {
+                  key: b.value,
+                  search: [b.value, ...(b.aliases ?? []), b.hidden ? "hidden" : ""].join(" ").toLowerCase(),
+                  node: (
+                  <div className="grid gap-3 p-4 lg:grid-cols-[1.2fr_1.5fr_auto]">
                     <div className="min-w-0">
                       <p className="font-ui text-sm font-semibold text-ink">
                         {b.value}
@@ -115,9 +126,10 @@ export default async function ListsPage() {
                       </div>
                     )}
                   </div>
-                );
+                  ),
+                };
               })}
-            </div>
+            />
           </Reveal>
         </>
       )}
