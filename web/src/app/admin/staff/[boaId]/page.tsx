@@ -27,7 +27,7 @@ export default async function EditStaff({ params }: { params: Promise<{ boaId: s
 
   const [{ data: assigns }, { data: unis }, { data: appUser }] = await Promise.all([
     supabase.from("university_boas").select("role, team_scope, receive_reminders, universities(id, name, code)").eq("boa_id", boaId),
-    supabase.from("universities").select("id, name").order("name"),
+    supabase.from("universities").select("id, name").eq("hidden", false).order("name"), // Hidden universities (Admin → Lists, 0054) are left out of pickers.
     supabase.from("app_users").select("id, can_view_admin").eq("boa_id", boaId).maybeSingle(),
   ]);
 

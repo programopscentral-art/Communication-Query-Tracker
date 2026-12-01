@@ -12,6 +12,9 @@ export type Changes = {
   data_source_admin?: { change?: "added" | "removed"; email?: string; name?: string };
   // 0051: go-live date
   go_live_date?: Change;
+  // 0054: Admin → Lists
+  university?: { change?: string; from?: string; to?: string; name?: string; code?: string };
+  batch?: { change?: string; from?: string; to?: string; name?: string; posts?: number; events?: number };
 };
 
 const SOURCE_LABEL: Record<string, string> = { sheet: "Google Sheet", ui: "This app (UI)" };
@@ -37,6 +40,20 @@ export function describeChange(changes: Changes | null): string[] {
   if (changes.data_source_mode) {
     const f = String(changes.data_source_mode.from), t = String(changes.data_source_mode.to);
     return [`🔀 Data source: ${SOURCE_LABEL[f] ?? f} → ${SOURCE_LABEL[t] ?? t}`];
+  }
+  if (changes.university) {
+    const u = changes.university;
+    if (u.change === "renamed") return [`🏫 University renamed: ${u.from} → ${u.to} (old name kept as an alias)`];
+    if (u.change === "hidden") return [`🙈 University hidden from the pickers: ${u.name}`];
+    if (u.change === "shown") return [`👁️ University shown in the pickers again: ${u.name}`];
+    if (u.change === "deleted") return [`🗑️ University deleted: ${u.name}`];
+  }
+  if (changes.batch) {
+    const b = changes.batch;
+    if (b.change === "renamed") return [`🏷️ Batch renamed: ${b.from} → ${b.to} (${b.posts ?? 0} posts, ${b.events ?? 0} events)`];
+    if (b.change === "hidden") return [`🙈 Batch hidden from the pickers: ${b.name}`];
+    if (b.change === "shown") return [`👁️ Batch shown in the pickers again: ${b.name}`];
+    if (b.change === "deleted") return [`🗑️ Batch deleted: ${b.name}`];
   }
   if (changes.go_live_date) {
     const d = (v: unknown) => (v ? fmtDay(String(v)) : "none");

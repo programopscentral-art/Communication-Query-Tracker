@@ -10,9 +10,9 @@ export default async function NewEvent() {
   const canEdit = isFullAdmin(await requireAdmin());
   const supabase = await createClient();
   const [{ data: unis }, options, { data: batches }] = await Promise.all([
-    supabase.from("universities").select("id, name").order("name"),
+    supabase.from("universities").select("id, name").eq("hidden", false).order("name"), // Hidden universities (Admin → Lists, 0054) are left out of pickers.
     loadEventOptions(supabase),
-    supabase.from("ref_batch").select("value").order("sort_order").order("value"), // shared list (0035)
+    supabase.from("ref_batch").select("value").eq("hidden", false).order("sort_order").order("value"), // shared list (0035); hidden left out (0054)
   ]);
   const batchOptions = (batches ?? []).map((b) => ({ value: b.value as string, label: b.value as string }));
 

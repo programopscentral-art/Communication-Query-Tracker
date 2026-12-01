@@ -15,7 +15,7 @@ export default async function NewStaff() {
     );
   }
   const supabase = await createClient();
-  const { data: unis } = await supabase.from("universities").select("id, name").order("name");
+  const { data: unis } = await supabase.from("universities").select("id, name").eq("hidden", false).order("name"); // Hidden universities (Admin → Lists, 0054) are left out of pickers.
 
   return (
     <div className="mx-auto max-w-xl px-4 py-10 sm:px-6">

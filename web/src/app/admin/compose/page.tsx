@@ -9,7 +9,9 @@ import { BatchMultiSelect } from "@/components/BatchMultiSelect";
 import { MessageField } from "@/components/MessageField";
 
 async function refOpts(supabase: Awaited<ReturnType<typeof createClient>>, table: string): Promise<Opt[]> {
-  const { data } = await supabase.from(table).select("value").order("sort_order").order("value");
+  // Batches hidden on Admin → Lists (0054) are left out of the picker.
+  const q = supabase.from(table).select("value").order("sort_order").order("value");
+  const { data } = table === "ref_batch" ? await q.eq("hidden", false) : await q;
   return (data ?? []).map((r) => ({ value: r.value as string, label: r.value as string }));
 }
 
@@ -34,7 +36,7 @@ export default async function Compose() {
     refOpts(supabase, "ref_channel"),
     refOpts(supabase, "ref_content_type"),
     refOpts(supabase, "ref_target_audience"),
-    supabase.from("universities").select("id, name").order("name"),
+    supabase.from("universities").select("id, name").eq("hidden", false).order("name"), // Hidden universities (Admin → Lists, 0054) are left out of pickers.
     refOpts(supabase, "ref_batch"),
   ]);
   const uniOpts: Opt[] = (unis.data ?? []).map((u) => ({ value: u.id as string, label: u.name as string }));

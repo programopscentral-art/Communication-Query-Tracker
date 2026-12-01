@@ -20,7 +20,7 @@ export default async function Announcements() {
   const supabase = await createClient();
 
   const [{ data: unis }, { data: rows }] = await Promise.all([
-    supabase.from("universities").select("id, name").order("name"),
+    supabase.from("universities").select("id, name").eq("hidden", false).order("name"), // Hidden universities (Admin → Lists, 0054) are left out of pickers.
     supabase
       .from("announcements")
       .select("id, message, kind, active, created_at, universities(name)")

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import * as XLSX from "xlsx";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { REPORT_FIELDS } from "@/lib/events";
-import { ALL_BATCHES, parseBatches, sameBatches } from "@/lib/batches";
+import { ALL_BATCHES, parseBatches, sameBatches, translateBatches, loadBatchAliases } from "@/lib/batches";
 
 // Event Reports: Google Sheet → app sync. READ-ONLY on the sheet (xlsx export).
 //
@@ -372,6 +372,9 @@ export async function runEventSync(supabase: DB): Promise<EventSyncResult> {
 
   const { events: incoming, tabsRead, validKey } = parseEventWorkbook(wb, gidByTab);
   if (tabsRead.length === 0) throw new Error("No event tabs found in the sheet (need 'Event Title' and 'Campus / University Name' columns).");
+  // Renamed batches (0054): the sheet's old names → the current ones.
+  const batchAliases = await loadBatchAliases(supabase);
+  for (const x of incoming) if (x.batches?.length) x.batches = translateBatches(x.batches, batchAliases);
 
   // university resolver: name / code / aliases, punctuation-insensitive. No auto-create.
   const { data: unis, error: ue } = await supabase.from("universities").select("id, name, code, aliases");

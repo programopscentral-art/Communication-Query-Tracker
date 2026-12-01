@@ -9,9 +9,12 @@ import { DynamicSelect, type Opt } from "@/components/DynamicSelect";
 import { MessageField } from "@/components/MessageField";
 import { BatchMultiSelect } from "@/components/BatchMultiSelect";
 
-async function refOpts(supabase: Awaited<ReturnType<typeof createClient>>, table: string): Promise<Opt[]> {
-  const { data } = await supabase.from(table).select("value").order("sort_order").order("value");
-  return (data ?? []).map((r) => ({ value: r.value as string, label: r.value as string }));
+async function refOpts(supabase: Awaited<ReturnType<typeof createClient>>, table: string, keep: string[] = []): Promise<Opt[]> {
+  // Hidden batches (Admin → Lists, 0054) are left out — except ones this post already has.
+  const { data } = await supabase.from(table).select("*").order("sort_order").order("value");
+  return (data ?? [])
+    .filter((r) => !(r as { hidden?: boolean }).hidden || keep.includes(r.value as string))
+    .map((r) => ({ value: r.value as string, label: r.value as string }));
 }
 
 export default async function EditTask({ params }: { params: Promise<{ code: string; id: string }> }) {
@@ -20,6 +23,8 @@ export default async function EditTask({ params }: { params: Promise<{ code: str
   if (!isFullAdmin(await requireAdmin())) redirect(`/u/${code}/task/${id}`);
   const supabase = await createClient();
 
+  // The post first: its current university / batches stay in the pickers even if hidden.
+  const { data: current } = await supabase.from("tasks").select("university_id, batches").eq("id", id).maybeSingle();
   const [{ data: task }, team, updateType, category, priority, channel, contentType, audience, { data: unis }, batches] =
     await Promise.all([
       supabase.from("tasks").select("*").eq("id", id).single(),
@@ -30,11 +35,13 @@ export default async function EditTask({ params }: { params: Promise<{ code: str
       refOpts(supabase, "ref_channel"),
       refOpts(supabase, "ref_content_type"),
       refOpts(supabase, "ref_target_audience"),
-      supabase.from("universities").select("id, name").order("name"),
-      refOpts(supabase, "ref_batch"),
+      supabase.from("universities").select("id, name, hidden").order("name"), // hidden ones filtered below (0054)
+      refOpts(supabase, "ref_batch", (current?.batches as string[] | null) ?? []),
     ]);
   if (!task) notFound();
-  const uniOpts: Opt[] = (unis ?? []).map((u) => ({ value: u.id as string, label: u.name as string }));
+  const uniOpts: Opt[] = (unis ?? [])
+    .filter((u) => !u.hidden || u.id === task.university_id)
+    .map((u) => ({ value: u.id as string, label: u.name as string }));
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6">

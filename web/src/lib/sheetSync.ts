@@ -2,7 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import * as XLSX from "xlsx";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { parseBatches, sameBatches } from "@/lib/batches";
+import { parseBatches, sameBatches, translateBatches, loadBatchAliases } from "@/lib/batches";
 
 // Server-side port of scripts/import-tracker.mjs. Runs under the admin's RLS.
 // Only writes the DELTA (new / previously-UI rows), so it's fast and can never
@@ -134,12 +134,16 @@ export async function runSheetSync(supabase: SupabaseClient<any>): Promise<SyncR
     if (uniMap.has(key)) return uniMap.get(key)!;
     if (/yen[ae]poya/.test(key) && uniMap.has("yenepoya")) { const id = uniMap.get("yenepoya")!; uniMap.set(key, id); return id; }
     const code = key.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "uni";
-    const { data, error } = await supabase.from("universities").upsert({ name, code, aliases: [name] }, { onConflict: "code" }).select("id").single();
+    // A university with this code already exists → use it (never overwrite its name / aliases).
+    const { data: same } = await supabase.from("universities").select("id").eq("code", code).maybeSingle();
+    if (same) { uniMap.set(key, same.id as string); return same.id as string; }
+    const { data, error } = await supabase.from("universities").insert({ name, code, aliases: [name] }).select("id").single();
     if (error) throw new Error(error.message);
     uniMap.set(key, data.id);
     created++;
     return data.id;
   }
+  const batchAliases = await loadBatchAliases(supabase); // renamed batches (0054): old sheet names → current
 
   const SKIP_UNI = new Set(["", "high", "normal", "critical", "grand total", "university"]);
 
@@ -197,7 +201,7 @@ export async function runSheetSync(supabase: SupabaseClient<any>): Promise<SyncR
         // identity key unchanged — batches are deliberately NOT part of it
         source_key: createHash("sha1").update([uniRaw, publish_at, channel, content_type, (msg || "").slice(0, 120)].join("|")).digest("hex"),
         // only when the sheet has a Batch column (otherwise the key is absent and nothing changes)
-        ...(hasBatchCol ? { batches: (() => { const b = parseBatches(row[idx.batch]); return b.length ? b : null; })() } : {}),
+        ...(hasBatchCol ? { batches: (() => { const b = translateBatches(parseBatches(row[idx.batch]), batchAliases); return b.length ? b : null; })() } : {}),
       };
       parsed.push(rec);
     }

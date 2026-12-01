@@ -28,11 +28,11 @@ export default async function AdminEvent({
 
   const people = [ev.updated_by, ev.report_updated_by, ev.created_by].filter(Boolean) as string[];
   const [{ data: unis }, options, { data: batches }, { data: users }, { data: settings }] = await Promise.all([
-    supabase.from("universities").select("id, name").order("name"),
+    supabase.from("universities").select("id, name, hidden").order("name"), // hidden ones filtered below (0054)
     canEdit ? loadEventOptions(supabase) : Promise.resolve({} as Record<string, string[]>),
     canEdit
-      ? supabase.from("ref_batch").select("value").order("sort_order").order("value") // shared list (0035)
-      : Promise.resolve({ data: [] as { value: string }[] }),
+      ? supabase.from("ref_batch").select("value, hidden").order("sort_order").order("value") // shared list (0035); hidden filtered below
+      : Promise.resolve({ data: [] as { value: string; hidden: boolean }[] }),
     people.length ? supabase.from("app_users").select("id, full_name, email").in("id", people) : Promise.resolve({ data: [] }),
     supabase.from("app_settings").select("events_sheet_id").eq("id", 1).single(),
   ]);
@@ -86,9 +86,9 @@ export default async function AdminEvent({
           <EventDetailsForm
             mode="edit"
             event={ev}
-            universities={(unis ?? []).map((u) => ({ value: u.id as string, label: u.name as string }))}
+            universities={(unis ?? []).filter((u) => !u.hidden || u.id === ev.university_id).map((u) => ({ value: u.id as string, label: u.name as string }))}
             options={options}
-            batchOptions={(batches ?? []).map((b) => ({ value: b.value as string, label: b.value as string }))}
+            batchOptions={(batches ?? []).filter((b) => !b.hidden || ((ev.batches as string[] | null) ?? []).includes(b.value as string)).map((b) => ({ value: b.value as string, label: b.value as string }))}
           />
         ) : (
           <div className="card space-y-4 p-6">

@@ -515,11 +515,17 @@ export async function addOption(kind: string, value: string): Promise<{ value: s
 
   if (kind === "university") {
     const code = v.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "uni";
-    const { data, error } = await supabase
-      .from("universities")
-      .upsert({ name: v, code, aliases: [v] }, { onConflict: "code" })
-      .select("id, name")
-      .single();
+    // Already exists (by name, code or alias)? Return it — never overwrite its name / aliases.
+    const k = v.toLowerCase().replace(/[^a-z0-9]+/g, "");
+    const { data: all } = await supabase.from("universities").select("id, name, code, aliases, hidden");
+    const hit = (all ?? []).find((u) =>
+      [u.name as string, u.code as string, ...((u.aliases as string[] | null) ?? [])].some((n) => n.toLowerCase().replace(/[^a-z0-9]+/g, "") === k),
+    );
+    if (hit) {
+      if (hit.hidden) throw new Error(`${hit.name} is hidden — show it again on Admin → Lists first.`);
+      return { value: hit.id as string, label: hit.name as string };
+    }
+    const { data, error } = await supabase.from("universities").insert({ name: v, code, aliases: [v] }).select("id, name").single();
     if (error) throw new Error(error.message);
     revalidatePath("/admin/compose");
     return { value: data.id as string, label: data.name as string };
@@ -527,6 +533,13 @@ export async function addOption(kind: string, value: string): Promise<{ value: s
 
   const table = REF_TABLES[kind];
   if (!table) throw new Error("Unknown dropdown");
+  if (kind === "batch") {
+    // A renamed batch's old name → the current one; a hidden batch can't be re-added here.
+    const { data: rows } = await supabase.from("ref_batch").select("value, aliases, hidden");
+    const hit = (rows ?? []).find((r) => (r.value as string).toLowerCase() === v.toLowerCase() || ((r.aliases as string[] | null) ?? []).some((a) => a.toLowerCase() === v.toLowerCase()));
+    if (hit?.hidden) throw new Error(`Batch ${hit.value} is hidden — show it again on Admin → Lists first.`);
+    if (hit) return { value: hit.value as string, label: hit.value as string };
+  }
   const { error } = await supabase.from(table).upsert({ value: v }, { onConflict: "value" });
   if (error) throw new Error(error.message);
   revalidatePath("/admin/compose");
