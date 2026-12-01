@@ -33,6 +33,30 @@ export async function setDataSourceMode(_prev: DataSourceState, fd: FormData): P
   return { message: `Switched to ${MODE_LABEL[mode]}.` };
 }
 
+/** Set or move the go-live date (0051). Allow-listed full admins only; the database
+ *  checks again, records it in History and re-applies the archive. */
+export async function setGoLiveDate(_prev: DataSourceState, fd: FormData): Promise<DataSourceState> {
+  if (!isFullAdmin(await requireAdmin())) return { error: READ_ONLY_MESSAGE };
+  const supabase = await createClient();
+  const access = await loadDataSourceAccess(supabase);
+  if (!access.canChange) return { error: `Only ${access.names.length ? access.names.join(" and ") : "the data-source admins"} can change the go-live date.` };
+  const raw = s(fd, "go_live_date");
+  if (raw && !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return { error: "Pick a date." };
+  if (fd.get("confirm") !== "on") return { error: "Tick the box to confirm — this changes what every page shows." };
+  const { data, error } = await supabase.from("app_settings").update({ go_live_date: raw || null }).eq("id", 1).select("go_live_date");
+  if (error) {
+    if (error.code === "42703") return { error: "The go-live setting isn't set up in the database yet." };
+    return { error: error.code === "42501" ? error.message : `Couldn't save the go-live date: ${error.message}` };
+  }
+  if (!data?.length) return { error: "Couldn't save the go-live date — nothing was saved." };
+  revalidatePath("/", "layout");
+  return {
+    message: raw
+      ? `Go-live set to ${raw}. Posts and events dated before it are archived (Admin → Archive).`
+      : "Go-live cleared — nothing is archived any more.",
+  };
+}
+
 /** Add someone to the list. Only people on the list; only full admins can be added. */
 export async function addDataSourceAdmin(_prev: DataSourceState, fd: FormData): Promise<DataSourceState> {
   const me = await requireAdmin();

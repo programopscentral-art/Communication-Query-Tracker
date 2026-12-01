@@ -119,6 +119,20 @@ export async function runEventNudges(
   }
   if (!events.length) return empty;
 
+  // Archived events (before go-live, 0051) never get reminders. The database refuses
+  // them anyway; leaving them out here keeps the counts in the run message right.
+  const archived = new Set<string>();
+  for (let i = 0; i < events.length; i += 300) {
+    const { data, error } = await supabase.from("archived_events").select("event_id").in("event_id", events.slice(i, i + 300).map((e) => e.id));
+    if (error) {
+      if (error.code === "42P01" || /archived_events/.test(error.message)) break; // before 0051 is applied
+      throw new Error(`Couldn't read archived events: ${error.message}`);
+    }
+    for (const r of data ?? []) archived.add(r.event_id as string);
+  }
+  if (archived.size) events.splice(0, events.length, ...events.filter((e) => !archived.has(e.id)));
+  if (!events.length) return empty;
+
   // Recipients per university.
   const staffByUni = await eventRecipients(supabase, [...new Set(events.map((e) => e.university_id))]);
 

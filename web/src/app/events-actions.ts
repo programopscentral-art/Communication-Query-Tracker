@@ -35,7 +35,9 @@ function revalidateEvents(code?: string | null) {
 export type EventSyncState = { error?: string; message?: string };
 export async function syncEventsNow(_prev: EventSyncState, _fd: FormData): Promise<EventSyncState> {
   if (!isFullAdmin(await requireAdmin())) return { error: READ_ONLY_MESSAGE };
-  const supabase = await createClient();
+  // Service connection (like the automatic sync): the sync must see archived events
+  // (0051 hides them from signed-in reads), or it would think they left the sheet.
+  const supabase = createAdminClient();
   try {
     const r = await runEventSync(supabase);
     const message = describeEventSync(r);

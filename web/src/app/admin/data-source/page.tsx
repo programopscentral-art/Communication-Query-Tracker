@@ -3,7 +3,8 @@ import { createClient } from "@/lib/supabase/server";
 import { loadDataSourceAccess, onlyLine, MODE_LABEL } from "@/lib/dataSource";
 import { Reveal } from "@/components/ui/Reveal";
 import { SyncNowButton } from "./SyncNowButton";
-import { SwitchModeButton, AddDataSourceAdminForm, RemoveDataSourceAdminButton } from "./DataSourceForms";
+import { SwitchModeButton, AddDataSourceAdminForm, RemoveDataSourceAdminButton, GoLiveForm } from "./DataSourceForms";
+import { fmtDay } from "@/lib/activity";
 
 // Give the on-demand sync headroom (first full pull can take a while).
 export const maxDuration = 60;
@@ -15,6 +16,10 @@ export default async function DataSource() {
   const supabase = await createClient();
   const access = await loadDataSourceAccess(supabase);
   const canSwitch = fullAdmin && access.canChange;
+  // 0051 — read on its own so the page still works before the migration is applied.
+  const goLive = await supabase.from("app_settings").select("go_live_date").eq("id", 1).single();
+  const goLiveReady = !goLive.error;
+  const goLiveDate = (goLive.data?.go_live_date as string | null | undefined) ?? null;
   const { data } = await supabase
     .from("app_settings")
     .select("data_source_mode, last_sheet_sync_at, last_sheet_sync_ok, last_sheet_sync_message, last_sheet_sync_source")
@@ -81,6 +86,30 @@ export default async function DataSource() {
           />
         </div>
       </Reveal>
+
+      {goLiveReady && (
+        <Reveal delay={0.07} className="mt-8">
+          <div className="card p-6">
+            <p className="eyebrow mb-2">Go-live date</p>
+            <p className="font-ui text-sm text-ink">
+              {goLiveDate ? (
+                <>
+                  <b>{fmtDay(goLiveDate)}</b> — posts and events dated before it are archived: hidden from every page and count, and
+                  they never get reminders. Nothing is deleted; see them in{" "}
+                  <a href="/admin/archive" className="text-accent hover:underline">Admin → Archive</a>.
+                </>
+              ) : (
+                "Not set — nothing is archived."
+              )}
+            </p>
+            {canSwitch ? (
+              <GoLiveForm current={goLiveDate} />
+            ) : (
+              <p className="mt-2 font-ui text-xs text-muted">Only {access.names.join(" and ") || "the data-source admins"} can change it.</p>
+            )}
+          </div>
+        </Reveal>
+      )}
 
       <Reveal delay={0.08} className="mt-8">
         <div className="card p-6">

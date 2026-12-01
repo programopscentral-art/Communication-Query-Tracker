@@ -10,9 +10,18 @@ export type Changes = {
   // 0048: Admin → Source
   data_source_mode?: Change;
   data_source_admin?: { change?: "added" | "removed"; email?: string; name?: string };
+  // 0051: go-live date
+  go_live_date?: Change;
 };
 
 const SOURCE_LABEL: Record<string, string> = { sheet: "Google Sheet", ui: "This app (UI)" };
+
+/** "2026-12-01" → "1 Dec 2026". */
+export function fmtDay(iso: string): string {
+  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+  if (!y || !m || !d) return iso;
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+}
 
 const FIELD_LABEL: Record<string, string> = {
   team: "team", update_type: "update type", category: "category", priority: "priority",
@@ -28,6 +37,10 @@ export function describeChange(changes: Changes | null): string[] {
   if (changes.data_source_mode) {
     const f = String(changes.data_source_mode.from), t = String(changes.data_source_mode.to);
     return [`🔀 Data source: ${SOURCE_LABEL[f] ?? f} → ${SOURCE_LABEL[t] ?? t}`];
+  }
+  if (changes.go_live_date) {
+    const d = (v: unknown) => (v ? fmtDay(String(v)) : "none");
+    return [`📅 Go-live date: ${d(changes.go_live_date.from)} → ${d(changes.go_live_date.to)} (earlier posts and events archived)`];
   }
   if (changes.data_source_admin) {
     const a = changes.data_source_admin;
