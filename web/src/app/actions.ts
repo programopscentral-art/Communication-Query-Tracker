@@ -75,18 +75,8 @@ export async function updateTask(formData: FormData) {
   revalidatePath(`/u/${code}`);
 }
 
-/** Manual "send now" — queue an immediate WhatsApp reminder for a task.
- *  Returns the number of BOAs it was queued to. */
-export async function sendReminderNow(taskId: string, code: string): Promise<number> {
-  await requireAppUser();
-  const supabase = await createClient();
-
-  const { data, error } = await supabase.rpc("enqueue_manual_reminder", { p_task_id: taskId });
-  if (error) throw new Error(error.message);
-
-  revalidatePath(`/u/${code}/task/${taskId}`);
-  return (data as number) ?? 0;
-}
+// The post "Send reminder now" (sendReminderNow → enqueue_manual_reminder) was removed
+// on 2026-12-01 (migration 0052 revokes the database function too).
 
 /** Admin-only full content edit of a task. Keeps source_key stable so a later
  *  sheet sync won't re-insert the row as a duplicate. */

@@ -7,7 +7,6 @@ import { fmtIST } from "@/lib/format";
 import { StatusBadge, PriorityBadge } from "@/components/Badges";
 import { updateTask } from "@/app/actions";
 import { Reveal } from "@/components/ui/Reveal";
-import { SendNowButton } from "@/components/SendNowButton";
 import { ViewInSheet } from "@/components/ViewInSheet";
 import { DeleteTaskButton } from "@/components/DeleteTaskButton";
 import { formatBatches } from "@/lib/batches";
@@ -155,17 +154,6 @@ export default async function TaskDetail({ params }: { params: Promise<{ code: s
             </p>
           )}
         </form>
-      </Reveal>
-
-      <Reveal delay={0.12}>
-        <div className="mt-6 card p-6 sm:p-8">
-          <p className="eyebrow mb-1">Manual reminder</p>
-          <p className="mb-4 font-ui text-sm text-muted">
-            Push a reminder to this university&apos;s BOAs right now — regardless of the
-            automatic schedule.
-          </p>
-          <SendNowButton taskId={task.id} code={code} />
-        </div>
       </Reveal>
       </>
       )}

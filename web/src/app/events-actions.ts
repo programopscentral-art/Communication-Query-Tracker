@@ -12,6 +12,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { postToTeams } from "@/lib/teams";
 import { loadTeamsSettings } from "@/lib/teamsSender";
 import { buildEventReportCard, eventWhen, inQuietWindow, isTaggableEmail, scrub } from "@/lib/teamsCard";
+import { reportNowRefusal } from "@/lib/permissions";
 
 // Event Reports actions. All return a message state (useActionState) instead of
 // throwing, so problems show inline — never the error page.
@@ -215,11 +216,15 @@ export async function runNudgesNow(_prev: EventFormState, fd: FormData): Promise
 // queue, so it never uses up the event's due / overdue reminder) and logged on
 // Admin → Teams. Respects the master switch, the university's toggle and quiet hours.
 export async function sendEventReportNow(_prev: EventFormState, fd: FormData): Promise<EventFormState> {
-  const me = await requireAdmin();
-  if (!isFullAdmin(me)) return err(READ_ONLY_MESSAGE);
+  // Full admins only. requireAppUser (not requireAdmin) so staff get a clear refusal,
+  // not a redirect; the database's is_admin() must agree too.
+  const me = await requireAppUser();
+  const supabase = await createClient();
+  const { data: dbIsAdmin } = await supabase.rpc("is_admin");
+  const refused = reportNowRefusal(me, dbIsAdmin === true);
+  if (refused) return err(refused);
   const id = s(fd, "event_id");
   if (!/^[0-9a-f-]{36}$/i.test(id)) return err("Unknown event.");
-  const supabase = await createClient();
   const { data: ev } = await supabase
     .from("events")
     .select("id, title, event_date, event_end_date, event_date_text, report_filled, university_id, universities(id, name, code)")
