@@ -6,7 +6,7 @@ import { ReadOnlyNotice } from "@/components/ReadOnlyNotice";
 import { GrantAdminForm, RevokeAdminButton } from "./AccessForms";
 
 type Account = { id: string; email: string | null; full_name: string | null; role: string; can_view_admin: boolean };
-type StaffOpt = { email: string | null; name: string; employee_id: string };
+type StaffOpt = { email: string | null; name: string; employee_id: string | null };
 type Invite = { email: string; level: "admin" | "viewer" };
 
 export default async function AdminAccess() {
@@ -42,7 +42,7 @@ export default async function AdminAccess() {
           </p>
           <p className="break-all text-xs text-muted">
             {a.email}
-            {det ? ` · ${det.employee_id}` : ""}
+            {det?.employee_id ? ` · ${det.employee_id}` : ""}
           </p>
         </div>
         {canManage && !isMe && a.email && <RevokeAdminButton email={a.email} />}

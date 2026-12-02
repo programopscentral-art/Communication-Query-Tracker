@@ -21,7 +21,7 @@ export function NewStaffForm({ unis }: { unis: { id: string; name: string }[] })
       )}
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <Labeled label="Employee ID *"><input name="employee_id" required className="filter-input w-full" placeholder="NW10234" /></Labeled>
+        <Labeled label="Employee ID (optional)"><input name="employee_id" className="filter-input w-full" placeholder="NW10234" /></Labeled>
         <Labeled label="Full name *"><input name="name" required className="filter-input w-full" placeholder="Ravi Kumar" /></Labeled>
       </div>
       <Labeled label="Designation"><input name="designation" className="filter-input w-full" placeholder="BOA – Student Engagement" /></Labeled>

@@ -50,8 +50,9 @@ export default async function EditStaff({ params }: { params: Promise<{ boaId: s
         <form action={updateStaff} className="card p-6">
           <fieldset disabled={!canEdit} className="space-y-4">
           <input type="hidden" name="boa_id" value={boa.id} />
-          <p className="font-ui text-sm font-semibold text-ink">Details <span className="text-muted">· {boa.employee_id}</span></p>
+          <p className="font-ui text-sm font-semibold text-ink">Details{boa.employee_id && <span className="text-muted"> · {boa.employee_id}</span>}</p>
           <div className="grid gap-4 sm:grid-cols-2">
+            <L label="Employee ID (optional)"><input name="employee_id" defaultValue={boa.employee_id ?? ""} placeholder="NW10234" className="filter-input w-full" /></L>
             <L label="Full name"><input name="name" defaultValue={boa.name} className="filter-input w-full" /></L>
             <L label="Designation"><input name="designation" defaultValue={boa.designation ?? ""} className="filter-input w-full" /></L>
             <L label="WhatsApp"><input name="whatsapp_e164" defaultValue={boa.whatsapp_e164} className="filter-input w-full" /></L>

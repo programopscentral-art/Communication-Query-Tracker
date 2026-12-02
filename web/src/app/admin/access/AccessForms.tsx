@@ -28,7 +28,7 @@ function Notice({ state, compact = false }: { state: AccessState; compact?: bool
   );
 }
 
-export function GrantAdminForm({ staff }: { staff: { email: string | null; name: string; employee_id: string }[] }) {
+export function GrantAdminForm({ staff }: { staff: { email: string | null; name: string; employee_id: string | null }[] }) {
   const [state, action, pending] = useActionState<AccessState, FormData>(grantAdmin, {});
   return (
     <form action={action} className="card p-6">
@@ -59,8 +59,8 @@ export function GrantAdminForm({ staff }: { staff: { email: string | null; name:
         />
         <datalist id="staff-emails">
           {staff.map((s) => (
-            <option key={s.employee_id} value={s.email ?? ""}>
-              {s.name} · {s.employee_id}
+            <option key={s.email ?? s.name} value={s.email ?? ""}>
+              {[s.name, s.employee_id].filter(Boolean).join(" · ")}
             </option>
           ))}
         </datalist>

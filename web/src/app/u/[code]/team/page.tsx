@@ -11,7 +11,7 @@ type Member = {
   boas: {
     id: string;
     name: string;
-    employee_id: string;
+    employee_id: string | null;
     designation: string | null;
     whatsapp_e164: string;
     email: string | null;
@@ -56,8 +56,7 @@ export default async function Team({ params }: { params: Promise<{ code: string 
                   <div className="min-w-0">
                     <p className="font-ui text-sm font-semibold text-ink">{b.name}</p>
                     <p className="text-xs text-muted">
-                      {b.employee_id}
-                      {b.designation ? ` · ${b.designation}` : ""}
+                      {[b.employee_id, b.designation].filter(Boolean).join(" · ")}
                     </p>
                   </div>
                   <span className="shrink-0 rounded-full bg-line-soft px-2 py-0.5 font-ui text-[10px] font-semibold uppercase tracking-wider text-muted">

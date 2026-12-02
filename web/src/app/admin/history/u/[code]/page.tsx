@@ -78,7 +78,7 @@ export default async function UniversityHistory({ params }: { params: Promise<{ 
                 </thead>
                 <tbody className="divide-y divide-line-soft">
                   {(assigns ?? []).map((a, i) => {
-                    const b = a.boas as unknown as { id: string; name: string; employee_id: string; designation: string | null } | null;
+                    const b = a.boas as unknown as { id: string; name: string; employee_id: string | null; designation: string | null } | null;
                     if (!b) return null;
                     const act = actByBoa.get(b.id);
                     return (
@@ -87,7 +87,7 @@ export default async function UniversityHistory({ params }: { params: Promise<{ 
                           <Link href={`/admin/history/staff/${b.id}`} className="font-medium text-ink hover:text-accent">
                             {b.name}
                           </Link>
-                          <p className="text-xs text-muted">{b.employee_id}{b.designation ? ` · ${b.designation}` : ""}</p>
+                          <p className="text-xs text-muted">{[b.employee_id, b.designation].filter(Boolean).join(" · ")}</p>
                         </td>
                         <td className="px-4 py-3">
                           <span className="rounded-full bg-line-soft px-2 py-0.5 font-ui text-xs capitalize text-muted">

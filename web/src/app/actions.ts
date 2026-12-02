@@ -201,7 +201,7 @@ export async function createStaff(
   const { data: boa, error } = await supabase
     .from("boas")
     .insert({
-      employee_id: s(formData, "employee_id"),
+      employee_id: s(formData, "employee_id") || null, // optional (0056): empty = no ID
       name: s(formData, "name"),
       designation: s(formData, "designation") || null,
       whatsapp_e164: phone,
@@ -240,6 +240,7 @@ export async function updateStaff(formData: FormData) {
   const { error } = await supabase
     .from("boas")
     .update({
+      employee_id: s(formData, "employee_id") || null, // optional (0056): empty = no ID
       name: s(formData, "name"),
       designation: s(formData, "designation") || null,
       whatsapp_e164: phone,

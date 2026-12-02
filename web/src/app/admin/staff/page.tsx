@@ -15,7 +15,7 @@ type Assignment = { role: string; team_scope: string; universities: { name: stri
 type Staff = {
   id: string;
   name: string;
-  employee_id: string;
+  employee_id: string | null;
   designation: string | null;
   whatsapp_e164: string;
   email: string | null;
@@ -108,7 +108,7 @@ export default async function StaffDirectory({
                       <Link href={`/admin/staff/${st.id}`} className="font-medium text-ink hover:text-accent">{st.name}</Link>
                       {st.designation && <p className="text-xs text-muted">{st.designation}</p>}
                     </td>
-                    <td className="px-4 py-3 font-ui text-muted">{st.employee_id}</td>
+                    <td className="px-4 py-3 font-ui text-muted">{st.employee_id ?? "—"}</td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap gap-1">
                         {st.university_boas.map((a, i) => (
