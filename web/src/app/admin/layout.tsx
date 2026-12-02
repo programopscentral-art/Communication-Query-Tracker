@@ -11,21 +11,32 @@ export default async function AdminLayout({ children }: { children: React.ReactN
         home="/admin"
         email={user.email}
         roleLabel={full ? "Admin" : "Admin · Read-only"}
+        compact
+        // Same items for full and read-only admins; the pages themselves stay read-only
+        // (e.g. ＋ New shows a read-only notice).
         items={[
           { href: "/admin", label: "Overview" },
-          ...(full ? [{ href: "/admin/compose", label: "＋ New" }] : []),
-          { href: "/admin/schedule", label: "Schedule" },
-          { href: "/admin/tasks", label: "Tasks" },
+          { href: "/admin/compose", label: "＋ New" },
+          { label: "Posts", items: [
+            { href: "/admin/schedule", label: "Schedule" },
+            { href: "/admin/tasks", label: "Tasks" },
+          ] },
           { href: "/admin/events", label: "Events" },
-          { href: "/admin/data-source", label: "Source" },
-          { href: "/admin/staff", label: "Staff" },
-          { href: "/admin/tickets", label: "Tickets" },
-          { href: "/admin/reminders", label: "Reminders" },
-          { href: "/admin/teams", label: "Teams" },
-          { href: "/admin/history", label: "History" },
-          { href: "/admin/archive", label: "Archive" },
-          { href: "/admin/lists", label: "Lists" },
-          { href: "/admin/comms", label: "Comms" },
+          { label: "Reminders", items: [
+            { href: "/admin/reminders", label: "Reminders" },
+            { href: "/admin/teams", label: "Teams" },
+          ] },
+          { label: "People", items: [
+            { href: "/admin/staff", label: "Staff" },
+            { href: "/admin/tickets", label: "Tickets" },
+          ] },
+          { label: "Settings", items: [
+            { href: "/admin/data-source", label: "Source" },
+            { href: "/admin/lists", label: "Lists" },
+            { href: "/admin/archive", label: "Archive" },
+            { href: "/admin/history", label: "History" },
+            { href: "/admin/comms", label: "Comms" },
+          ] },
         ]}
       />
       <main className="flex-1">{children}</main>
