@@ -2,12 +2,15 @@ import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { isAllowedEmail } from "@/lib/constants";
+import { boardDecision } from "@/lib/boardAccess";
 
 export type AppUser = {
   id: string;
   email: string;
   role: "admin" | "boa";
   boa_id: string | null;
+  /** The linked staff record is active (0058: inactive staff get no board access). */
+  staff_active: boolean;
   full_name: string | null;
   can_view_admin: boolean;
 };
@@ -49,15 +52,17 @@ export const requireAppUser = cache(async (): Promise<AppUser> => {
 
   const { data: appUser } = await supabase
     .from("app_users")
-    .select("role, boa_id, full_name, can_view_admin")
+    .select("role, boa_id, full_name, can_view_admin, boas(active)")
     .eq("id", user.id)
     .single();
+  const staff = appUser?.boas as unknown as { active: boolean } | null | undefined;
 
   return {
     id: user.id,
     email: user.email!,
     role: (appUser?.role as "admin" | "boa") ?? "boa",
     boa_id: appUser?.boa_id ?? null,
+    staff_active: !!appUser?.boa_id && staff?.active === true,
     full_name: appUser?.full_name ?? null,
     can_view_admin: appUser?.can_view_admin ?? false,
   };
@@ -96,8 +101,8 @@ export const requireUniversityAccess = cache(async (code: string): Promise<Unive
   if (u.role === "admin") return { ...u, canEdit: true };
 
   const supabase = await createClient();
-  // Is this staff member assigned to this university? — one round trip.
-  const { data } = u.boa_id
+  // Is this (active) staff member assigned to this university? — one round trip.
+  const { data } = u.boa_id && u.staff_active
     ? await supabase
         .from("universities")
         .select("id, code, university_boas!inner(boa_id)")
@@ -105,10 +110,13 @@ export const requireUniversityAccess = cache(async (code: string): Promise<Unive
         .eq("university_boas.boa_id", u.boa_id)
         .maybeSingle()
     : { data: null };
-  if (data) return { ...u, canEdit: true };
-  if (u.can_view_admin) return { ...u, canEdit: false }; // read-only admin: view any board
+  const decision = boardDecision(u, !!data);
+  if (decision.kind === "edit") return { ...u, canEdit: true };
+  if (decision.kind === "view") return { ...u, canEdit: false }; // read-only admin: view any board
+  // Inactive staff (0058) or no staff record → home page, which explains it (no redirect loop).
+  if (decision.kind === "home") redirect("/");
 
-  // not assigned here → send them to their own first university, else login
+  // active staff, not assigned here → send them to their own first university, else login
   const { data: mine } = await supabase
     .from("university_boas")
     .select("universities(code)")
