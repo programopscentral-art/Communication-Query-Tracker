@@ -24,6 +24,8 @@ type Props = {
   proofs: ProofItem[];
 };
 
+const MAX_RAW_BYTES = 25 * 1024 * 1024; // before compression — anything bigger isn't a screenshot
+
 /** Post status update + proof of publishing (0055). The server action and the database
  *  enforce the same rules; this only makes them visible. */
 export function StatusUpdateForm(p: Props) {
@@ -31,10 +33,8 @@ export function StatusUpdateForm(p: Props) {
   const [status, setStatus] = useState(p.isStaff && !p.locked ? "" : p.currentStatus);
   const [proofs, setProofs] = useState<ProofItem[]>(p.proofs);
   const [uploading, setUploading] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
   const due = p.publishAt ? new Date(p.publishAt).getTime() : null;
   const [timeReached, setTimeReached] = useState(() => due === null || Date.now() >= due);
-  const fileRef = useRef<HTMLInputElement>(null);
 
   // A fresh list from the server (after a save / refresh) replaces the local one.
   const [seenProofs, setSeenProofs] = useState(p.proofs);
@@ -52,43 +52,10 @@ export function StatusUpdateForm(p: Props) {
   const needProof = p.isStaff && publishing;
   const canUpload = publishing && (p.postPending || p.isFullAdmin) && proofs.length < MAX_PROOFS;
   const canSave = saveEnabled({ isStaff: p.isStaff, locked: p.locked, status, uploading, timeReached, proofCount: proofs.length });
-
-  async function onFiles(list: FileList | null) {
-    if (!list?.length) return;
-    const room = MAX_PROOFS - proofs.length;
-    const files = [...list].slice(0, room);
-    if (list.length > room) setNote(`Only ${MAX_PROOFS} images per post — the first ${room} were used.`);
-    else setNote(null);
-    setUploading(true);
-    const supabase = createClient();
-    for (const file of files) {
-      try {
-        const blob = await compressImage(file);
-        const path = proofPath(p.universityId, p.taskId);
-        // Record first, then upload; if the upload fails the record is removed again (no orphans).
-        const { data: row, error: re } = await supabase
-          .from("post_proofs")
-          .insert({ task_id: p.taskId, university_id: p.universityId, storage_path: path, size_bytes: blob.size, mime: "image/jpeg", uploaded_by: p.userId })
-          .select("id, uploaded_at")
-          .single();
-        if (re) throw new Error(re.message);
-        const { error: ue } = await supabase.storage.from(PROOF_BUCKET).upload(path, blob, { contentType: "image/jpeg", upsert: false });
-        if (ue) {
-          await supabase.from("post_proofs").delete().eq("id", row.id);
-          throw new Error(ue.message);
-        }
-        setProofs((x) => [...x, { id: row.id as string, url: URL.createObjectURL(blob), mine: true, uploadedAt: row.uploaded_at as string }]);
-      } catch (e) {
-        setNote(`Couldn't upload “${file.name}”: ${e instanceof Error ? e.message : "unknown error"}`);
-        break;
-      }
-    }
-    setUploading(false);
-    if (fileRef.current) fileRef.current.value = "";
-  }
+  const missingProof = needProof && !p.locked && timeReached && proofs.length === 0;
 
   return (
-    <form action={action} className="mt-6 card p-6 sm:p-8">
+    <form action={action} className="mt-6 card p-5 sm:p-8">
       <input type="hidden" name="task_id" value={p.taskId} />
       <input type="hidden" name="code" value={p.code} />
       <h2 className="font-ui text-sm font-semibold text-ink">Update status</h2>
@@ -107,44 +74,38 @@ export function StatusUpdateForm(p: Props) {
             You can mark this <b className="text-ink">Published</b> after <b className="text-ink">{p.publishLabel}</b>. Blocked or Restricted can be saved now.
           </p>
         )}
+      </fieldset>
 
-        {publishing && (
-          <div className="mt-4 rounded-xl border border-line bg-canvas p-4">
-            <p className="font-ui text-[10px] uppercase tracking-wider text-muted">
-              Proof of publishing {needProof ? <span className="text-danger">· required</span> : "· optional"} · {proofs.length}/{MAX_PROOFS} images
-            </p>
-            {canUpload && (
-              <input
-                ref={fileRef}
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                multiple
-                disabled={uploading}
-                onChange={(e) => onFiles(e.target.files)}
-                className="mt-2 block w-full font-ui text-sm"
-                aria-label="Upload proof images"
-              />
-            )}
-            {uploading && <p className="mt-2 font-ui text-xs text-muted">Compressing and uploading…</p>}
-            {note && <p className="mt-2 font-ui text-xs text-danger">{note}</p>}
-            {needProof && proofs.length === 0 && !uploading && (
-              <p className="mt-2 font-ui text-xs text-muted">Add a screenshot or photo of the published post (1–{MAX_PROOFS} images).</p>
-            )}
-          </div>
-        )}
+      {/* Outside the locked fieldset: a full admin may still remove images from a published post. */}
+      {(publishing || proofs.length > 0) && (
+        <ProofSection
+          proofs={proofs}
+          required={needProof}
+          canUpload={canUpload}
+          canRemove={(x) => p.isFullAdmin || (x.mine && p.postPending)}
+          universityId={p.universityId}
+          taskId={p.taskId}
+          code={p.code}
+          userId={p.userId}
+          onAdded={(x) => setProofs((list) => [...list, x])}
+          onRemoved={(id) => setProofs((list) => list.filter((y) => y.id !== id))}
+          onBusy={setUploading}
+        />
+      )}
 
+      <fieldset disabled={p.locked} className="disabled:opacity-60">
         <label className="mt-4 block font-ui text-[10px] uppercase tracking-wider text-muted">Issue / Blocker (optional)</label>
         <textarea name="issue_blocker" rows={2} defaultValue={p.currentIssue} className="filter-input mt-1 w-full" />
 
-        <button
-          disabled={!canSave || saving}
-          className="mt-5 rounded-full bg-accent px-5 py-2.5 font-ui text-sm font-semibold text-white shadow-[var(--shadow-glow)] transition-all enabled:hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {saving ? "Saving…" : "Save update"}
-        </button>
-        {p.isStaff && publishing && !p.locked && timeReached && proofs.length === 0 && (
-          <p className="mt-2 font-ui text-xs text-muted">Save is enabled once at least one proof image is uploaded.</p>
-        )}
+        <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <button
+            disabled={!canSave || saving}
+            className="min-h-11 rounded-full bg-accent px-6 py-2.5 font-ui text-sm font-semibold text-white shadow-[var(--shadow-glow)] transition-all enabled:hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {saving ? "Saving…" : "Save update"}
+          </button>
+          {missingProof && <span className="font-ui text-xs text-muted">Add at least one screenshot to save</span>}
+        </div>
       </fieldset>
 
       {state.error && <p role="alert" className="mt-3 font-ui text-sm text-danger">{state.error}</p>}
@@ -154,15 +115,199 @@ export function StatusUpdateForm(p: Props) {
       ) : (
         <p className="mt-2 text-xs text-muted">Marking <b className="text-ink">published</b> stamps the actual publish time automatically.</p>
       )}
-
-      <ProofGallery
-        proofs={proofs}
-        code={p.code}
-        taskId={p.taskId}
-        canRemove={(x) => p.isFullAdmin || (x.mine && p.postPending)}
-        onRemoved={(id) => setProofs((x) => x.filter((y) => y.id !== id))}
-      />
     </form>
+  );
+}
+
+function CameraIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden className={className}>
+      <path d="M3 8.5A2.5 2.5 0 0 1 5.5 6h1.8l1.4-2h6.6l1.4 2h1.8A2.5 2.5 0 0 1 21 8.5v9A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5z" />
+      <circle cx="12" cy="13" r="3.6" />
+    </svg>
+  );
+}
+
+/** Proof of publishing: upload box (files or camera), thumbnails with ×, "Add another". */
+function ProofSection({
+  proofs, required, canUpload, canRemove, universityId, taskId, code, userId, onAdded, onRemoved, onBusy,
+}: {
+  proofs: ProofItem[];
+  required: boolean;
+  canUpload: boolean;
+  canRemove: (x: ProofItem) => boolean;
+  universityId: string;
+  taskId: string;
+  code: string;
+  userId: string;
+  onAdded: (x: ProofItem) => void;
+  onRemoved: (id: string) => void;
+  onBusy: (b: boolean) => void;
+}) {
+  const filesRef = useRef<HTMLInputElement>(null);
+  const cameraRef = useRef<HTMLInputElement>(null);
+  const [progress, setProgress] = useState<{ done: number; total: number; label: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [removing, startRemove] = useTransition();
+  const n = proofs.length;
+
+  async function onFiles(list: FileList | null) {
+    if (!list?.length) return;
+    setError(null);
+    const room = MAX_PROOFS - n;
+    const picked = [...list];
+    const files = picked.slice(0, room);
+    const notes: string[] = [];
+    if (picked.length > room) notes.push(`Only ${MAX_PROOFS} images per post — the first ${room} ${room === 1 ? "was" : "were"} used.`);
+    onBusy(true);
+    const supabase = createClient();
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      setProgress({ done: i, total: files.length, label: `Preparing ${i + 1} of ${files.length}…` });
+      try {
+        if (!file.type.startsWith("image/")) throw new Error(`“${file.name}” isn't an image — use a JPG or PNG screenshot.`);
+        if (file.size > MAX_RAW_BYTES) throw new Error(`“${file.name}” is too big (${(file.size / 1048576).toFixed(0)} MB). Use a screenshot instead of the original photo.`);
+        let blob: Blob;
+        try {
+          blob = await compressImage(file);
+        } catch (e) {
+          const m = e instanceof Error ? e.message : "";
+          throw new Error(/2 MB/.test(m) ? `“${file.name}” is still too big after compressing — crop it to the post.` : `Couldn't read “${file.name}”. Take a screenshot or save it as JPG / PNG.`);
+        }
+        setProgress({ done: i, total: files.length, label: `Uploading ${i + 1} of ${files.length}…` });
+        const path = proofPath(universityId, taskId);
+        // Record first, then upload; if the upload fails the record is removed again (no orphans).
+        const { data: row, error: re } = await supabase
+          .from("post_proofs")
+          .insert({ task_id: taskId, university_id: universityId, storage_path: path, size_bytes: blob.size, mime: "image/jpeg", uploaded_by: userId })
+          .select("id, uploaded_at")
+          .single();
+        if (re) throw new Error(re.message);
+        const { error: ue } = await supabase.storage.from(PROOF_BUCKET).upload(path, blob, { contentType: "image/jpeg", upsert: false });
+        if (ue) {
+          await supabase.from("post_proofs").delete().eq("id", row.id);
+          throw new Error(`Upload failed for “${file.name}”: ${ue.message}`);
+        }
+        onAdded({ id: row.id as string, url: URL.createObjectURL(blob), mine: true, uploadedAt: row.uploaded_at as string });
+      } catch (e) {
+        notes.push(e instanceof Error ? e.message : `Couldn't upload “${file.name}”.`);
+        break;
+      }
+    }
+    setProgress(null);
+    onBusy(false);
+    if (notes.length) setError(notes.join(" "));
+    if (filesRef.current) filesRef.current.value = "";
+    if (cameraRef.current) cameraRef.current.value = "";
+  }
+
+  function remove(id: string) {
+    if (!confirm("Remove this proof image? This is recorded in History.")) return;
+    setError(null);
+    startRemove(async () => {
+      const fd = new FormData();
+      fd.set("proof_id", id);
+      fd.set("code", code);
+      fd.set("task_id", taskId);
+      const r = await deleteProof({}, fd);
+      if (r.error) setError(r.error);
+      else onRemoved(id);
+    });
+  }
+
+  const pill =
+    n > 0 ? (
+      <span className="rounded-full bg-green-100 px-2.5 py-0.5 font-ui text-xs font-semibold text-success">✓ {n} of {MAX_PROOFS} added</span>
+    ) : required ? (
+      <span className="rounded-full bg-amber-100 px-2.5 py-0.5 font-ui text-xs font-semibold text-amber-800">Required · 0 of {MAX_PROOFS}</span>
+    ) : (
+      <span className="rounded-full bg-line-soft px-2.5 py-0.5 font-ui text-xs font-semibold text-muted">Optional · 0 of {MAX_PROOFS}</span>
+    );
+  const busy = !!progress;
+  const pickFiles = () => filesRef.current?.click();
+  const takePhoto = () => cameraRef.current?.click();
+
+  return (
+    <section className="mt-4 rounded-2xl border border-line bg-canvas p-4 sm:p-5" aria-label="Proof of publishing">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="font-ui text-sm font-semibold text-ink">Proof of publishing</p>
+        {pill}
+      </div>
+
+      {/* hidden pickers: files / gallery, and the phone camera */}
+      <input ref={filesRef} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={(e) => onFiles(e.target.files)} />
+      <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => onFiles(e.target.files)} />
+
+      {n === 0 && canUpload && (
+        <div className="mt-3 flex flex-col items-center rounded-xl border-2 border-dashed border-line bg-surface px-4 py-6 text-center">
+          <CameraIcon className="h-9 w-9 text-muted" />
+          <p className="mt-2 font-ui text-sm font-semibold text-ink">Add a screenshot of your published post</p>
+          <p className="mt-1 font-ui text-xs text-muted">Up to {MAX_PROOFS} images · JPG or PNG · crop to the post, no member lists</p>
+          <div className="mt-4 flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+            <button type="button" onClick={pickFiles} disabled={busy} className="min-h-11 rounded-full bg-ink px-5 py-2.5 font-ui text-sm font-semibold text-white hover:bg-accent disabled:opacity-50">
+              Upload screenshot
+            </button>
+            <button type="button" onClick={takePhoto} disabled={busy} className="min-h-11 rounded-full border border-line bg-surface px-5 py-2.5 font-ui text-sm font-semibold text-ink hover:border-accent disabled:opacity-50">
+              Take photo
+            </button>
+          </div>
+        </div>
+      )}
+
+      {n > 0 && (
+        <div className="mt-3 grid grid-cols-3 gap-2 sm:gap-3">
+          {proofs.map((x, i) => (
+            <div key={x.id} className="relative aspect-square overflow-hidden rounded-xl border border-line bg-surface">
+              {x.url ? (
+                <a href={x.url} target="_blank" rel="noopener noreferrer" className="block h-full w-full" aria-label={`Open proof image ${i + 1}`}>
+                  {/* eslint-disable-next-line @next/next/no-img-element -- short-lived signed link / local preview */}
+                  <img src={x.url} alt={`Proof of publishing ${i + 1}`} className="h-full w-full object-cover" />
+                </a>
+              ) : (
+                <div className="flex h-full items-center justify-center font-ui text-[11px] text-muted">unavailable</div>
+              )}
+              {canRemove(x) && (
+                <button
+                  type="button"
+                  onClick={() => remove(x.id)}
+                  disabled={removing || busy}
+                  aria-label={`Remove proof image ${i + 1}`}
+                  className="absolute right-1 top-1 flex h-9 w-9 items-center justify-center rounded-full bg-black/60 text-lg leading-none text-white hover:bg-danger disabled:opacity-50"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          ))}
+          {canUpload && (
+            <button
+              type="button"
+              onClick={pickFiles}
+              disabled={busy}
+              className="flex aspect-square flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-line bg-surface font-ui text-xs font-semibold text-muted hover:border-accent hover:text-accent disabled:opacity-50"
+            >
+              <span className="text-2xl leading-none">+</span>
+              Add another
+            </button>
+          )}
+        </div>
+      )}
+      {n > 0 && canUpload && (
+        <button type="button" onClick={takePhoto} disabled={busy} className="mt-2 min-h-11 font-ui text-xs font-semibold text-accent hover:underline disabled:opacity-50">
+          Take photo instead
+        </button>
+      )}
+
+      {progress && (
+        <div className="mt-3" role="status" aria-live="polite">
+          <p className="font-ui text-xs text-muted">{progress.label}</p>
+          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-line-soft">
+            <div className="h-full rounded-full bg-accent transition-all" style={{ width: `${Math.max(8, ((progress.done + 0.5) / progress.total) * 100)}%` }} />
+          </div>
+        </div>
+      )}
+      {error && <p role="alert" className="mt-3 rounded-lg border border-danger/40 bg-red-50 px-3 py-2 font-ui text-xs text-danger">{error}</p>}
+    </section>
   );
 }
 
