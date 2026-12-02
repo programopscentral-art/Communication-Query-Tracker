@@ -128,7 +128,7 @@ function CameraIcon({ className = "" }: { className?: string }) {
   );
 }
 
-/** Proof of publishing: upload box (files or camera), thumbnails with ×, "Add another". */
+/** Proof of publishing: upload box (files / gallery), thumbnails with ×, "Add another". */
 function ProofSection({
   proofs, required, canUpload, canRemove, universityId, taskId, code, userId, onAdded, onRemoved, onBusy,
 }: {
@@ -145,7 +145,6 @@ function ProofSection({
   onBusy: (b: boolean) => void;
 }) {
   const filesRef = useRef<HTMLInputElement>(null);
-  const cameraRef = useRef<HTMLInputElement>(null);
   const [progress, setProgress] = useState<{ done: number; total: number; label: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [removing, startRemove] = useTransition();
@@ -198,7 +197,6 @@ function ProofSection({
     onBusy(false);
     if (notes.length) setError(notes.join(" "));
     if (filesRef.current) filesRef.current.value = "";
-    if (cameraRef.current) cameraRef.current.value = "";
   }
 
   function remove(id: string) {
@@ -225,7 +223,6 @@ function ProofSection({
     );
   const busy = !!progress;
   const pickFiles = () => filesRef.current?.click();
-  const takePhoto = () => cameraRef.current?.click();
 
   return (
     <section className="mt-4 rounded-2xl border border-line bg-canvas p-4 sm:p-5" aria-label="Proof of publishing">
@@ -234,23 +231,17 @@ function ProofSection({
         {pill}
       </div>
 
-      {/* hidden pickers: files / gallery, and the phone camera */}
+      {/* hidden file picker (files / gallery) */}
       <input ref={filesRef} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={(e) => onFiles(e.target.files)} />
-      <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => onFiles(e.target.files)} />
 
       {n === 0 && canUpload && (
         <div className="mt-3 flex flex-col items-center rounded-xl border-2 border-dashed border-line bg-surface px-4 py-6 text-center">
           <CameraIcon className="h-9 w-9 text-muted" />
           <p className="mt-2 font-ui text-sm font-semibold text-ink">Add a screenshot of your published post</p>
-          <p className="mt-1 font-ui text-xs text-muted">Up to {MAX_PROOFS} images · JPG or PNG · crop to the post, no member lists</p>
-          <div className="mt-4 flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
-            <button type="button" onClick={pickFiles} disabled={busy} className="min-h-11 rounded-full bg-ink px-5 py-2.5 font-ui text-sm font-semibold text-white hover:bg-accent disabled:opacity-50">
-              Upload screenshot
-            </button>
-            <button type="button" onClick={takePhoto} disabled={busy} className="min-h-11 rounded-full border border-line bg-surface px-5 py-2.5 font-ui text-sm font-semibold text-ink hover:border-accent disabled:opacity-50">
-              Take photo
-            </button>
-          </div>
+          <p className="mt-1 font-ui text-xs text-muted">Up to {MAX_PROOFS} images · JPG or PNG</p>
+          <button type="button" onClick={pickFiles} disabled={busy} className="mt-4 min-h-11 w-full rounded-full bg-ink px-5 py-2.5 font-ui text-sm font-semibold text-white hover:bg-accent disabled:opacity-50 sm:w-auto">
+            Upload screenshot
+          </button>
         </div>
       )}
 
@@ -291,11 +282,6 @@ function ProofSection({
             </button>
           )}
         </div>
-      )}
-      {n > 0 && canUpload && (
-        <button type="button" onClick={takePhoto} disabled={busy} className="mt-2 min-h-11 font-ui text-xs font-semibold text-accent hover:underline disabled:opacity-50">
-          Take photo instead
-        </button>
       )}
 
       {progress && (
