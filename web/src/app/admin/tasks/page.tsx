@@ -9,7 +9,9 @@ const PER = 25;
 const STATUSES = ["pending", "in_progress", "published", "blocked", "restricted"];
 const PRIORITIES = ["critical", "high", "normal"];
 
-type SP = { uni?: string; status?: string; priority?: string; q?: string; page?: string };
+type SP = { uni?: string; status?: string; priority?: string; q?: string; proof?: string; page?: string };
+// Proof of publishing (0055) filter.
+const PROOF_FILTERS: Record<string, string> = { with: "With proof", without: "Without proof", published_without: "Published without proof" };
 
 export default async function AdminTasks({ searchParams }: { searchParams: Promise<SP> }) {
   await requireAdmin();
@@ -27,7 +29,7 @@ export default async function AdminTasks({ searchParams }: { searchParams: Promi
 
   let query = supabase
     .from("tasks")
-    .select("id, university_id, priority, channel, content_type, team, update_type, publish_at, execution_status, message_content, universities(name, code)", { count: "exact" })
+    .select("id, university_id, priority, channel, content_type, team, update_type, publish_at, execution_status, message_content, proof_count, universities(name, code)", { count: "exact" })
     .order("publish_at", { ascending: false, nullsFirst: false })
     .range(from, from + PER - 1);
 
@@ -35,6 +37,9 @@ export default async function AdminTasks({ searchParams }: { searchParams: Promi
   if (sp.status) query = query.eq("execution_status", sp.status);
   if (sp.priority) query = query.eq("priority", sp.priority);
   if (sp.q) query = query.ilike("message_content", `%${sp.q}%`);
+  if (sp.proof === "with") query = query.gt("proof_count", 0);
+  if (sp.proof === "without") query = query.eq("proof_count", 0);
+  if (sp.proof === "published_without") query = query.eq("execution_status", "published").eq("proof_count", 0);
 
   const { data: tasks, count } = await query;
   const total = count ?? 0;
@@ -82,6 +87,12 @@ export default async function AdminTasks({ searchParams }: { searchParams: Promi
               {PRIORITIES.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
           </Field>
+          <Field label="Proof">
+            <select name="proof" defaultValue={sp.proof ?? ""} className="filter-input">
+              <option value="">All</option>
+              {Object.entries(PROOF_FILTERS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          </Field>
           <Field label="Search content">
             <input name="q" defaultValue={sp.q ?? ""} placeholder="keyword…" className="filter-input w-52" />
           </Field>
@@ -103,6 +114,7 @@ export default async function AdminTasks({ searchParams }: { searchParams: Promi
                   <th className="px-4 py-3">Priority</th>
                   <th className="px-4 py-3">Publish At (IST)</th>
                   <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3">Proof</th>
                   <th className="px-6 py-3"></th>
                 </tr>
               </thead>
@@ -118,6 +130,9 @@ export default async function AdminTasks({ searchParams }: { searchParams: Promi
                       <td className="px-4 py-3"><PriorityBadge priority={t.priority} /></td>
                       <td className="px-4 py-3 text-muted">{fmtIST(t.publish_at)}</td>
                       <td className="px-4 py-3"><StatusBadge status={t.execution_status} /></td>
+                      <td className="px-4 py-3 text-muted" title={t.proof_count ? `${t.proof_count} proof image(s)` : "No proof"}>
+                        {t.proof_count ? `📷 ${t.proof_count}` : t.execution_status === "published" ? <span className="text-warn">none</span> : "—"}
+                      </td>
                       <td className="px-6 py-3 text-right">
                         {u && (
                           <Link href={`/u/${u.code}/task/${t.id}`} className="font-ui text-xs font-semibold text-accent hover:underline">

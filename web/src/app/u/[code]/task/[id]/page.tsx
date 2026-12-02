@@ -5,10 +5,11 @@ import { ReadOnlyNotice } from "@/components/ReadOnlyNotice";
 import { createClient } from "@/lib/supabase/server";
 import { fmtIST } from "@/lib/format";
 import { StatusBadge, PriorityBadge } from "@/components/Badges";
-import { updateTask } from "@/app/actions";
 import { Reveal } from "@/components/ui/Reveal";
 import { ViewInSheet } from "@/components/ViewInSheet";
 import { DeleteTaskButton } from "@/components/DeleteTaskButton";
+import { StatusUpdateForm, ProofGallery, type ProofItem } from "@/components/StatusUpdateForm";
+import { PROOF_BUCKET } from "@/lib/proof";
 import { formatBatches } from "@/lib/batches";
 
 const STATUS_OPTIONS = ["pending", "in_progress", "published", "blocked", "restricted"];
@@ -38,6 +39,22 @@ export default async function TaskDetail({ params }: { params: Promise<{ code: s
   const isStaff = canRespond && !canAdminEdit;
   const locked = isStaff && task.execution_status !== "pending";
   const statusOptions = !isStaff ? STATUS_OPTIONS : locked ? [task.execution_status as string] : BOA_STATUS_OPTIONS;
+
+  // Proof of publishing (0055): images through short-lived signed links (row + storage rules decide who sees them).
+  const { data: proofRows } = await supabase
+    .from("post_proofs")
+    .select("id, storage_path, uploaded_by, uploaded_at")
+    .eq("task_id", id)
+    .order("uploaded_at");
+  const paths = (proofRows ?? []).map((r) => r.storage_path as string);
+  const { data: signed } = paths.length ? await supabase.storage.from(PROOF_BUCKET).createSignedUrls(paths, 600) : { data: [] };
+  const urlByPath = new Map((signed ?? []).map((x) => [x.path, x.signedUrl]));
+  const proofs: ProofItem[] = (proofRows ?? []).map((r) => ({
+    id: r.id as string,
+    url: urlByPath.get(r.storage_path as string) ?? null,
+    mine: r.uploaded_by === access.id,
+    uploadedAt: r.uploaded_at as string,
+  }));
 
   return (
     <div className="mx-auto max-w-2xl px-4 py-10 sm:px-6">
@@ -109,53 +126,33 @@ export default async function TaskDetail({ params }: { params: Promise<{ code: s
       </Reveal>
 
       {!canRespond ? (
-        <ReadOnlyNotice what="update this task or send reminders" className="mt-6" />
-      ) : (
-      <>
-      <Reveal delay={0.08}>
-        <form action={updateTask} className="mt-6 card p-6 sm:p-8">
-          <input type="hidden" name="task_id" value={task.id} />
-          <input type="hidden" name="code" value={code} />
-          <h2 className="font-ui text-sm font-semibold text-ink">Update status</h2>
-
-          <fieldset disabled={locked} className="disabled:opacity-60">
-            <label className="mt-4 block font-ui text-[10px] uppercase tracking-wider text-muted">
-              Execution status
-            </label>
-            <select
-              name="execution_status"
-              defaultValue={isStaff && !locked ? "" : task.execution_status}
-              required
-              className="filter-input mt-1 w-full"
-            >
-              {isStaff && !locked && <option value="" disabled>Choose a status…</option>}
-              {statusOptions.map((s) => <option key={s} value={s}>{s}</option>)}
-            </select>
-            {isStaff && !locked && (
-              <p className="mt-1 font-ui text-xs text-warn">Once saved, the status can only be changed by an admin.</p>
-            )}
-
-            <label className="mt-4 block font-ui text-[10px] uppercase tracking-wider text-muted">
-              Issue / Blocker (optional)
-            </label>
-            <textarea name="issue_blocker" rows={2} defaultValue={task.issue_blocker ?? ""} className="filter-input mt-1 w-full" />
-
-            <button className="mt-5 rounded-full bg-accent px-5 py-2.5 font-ui text-sm font-semibold text-white shadow-[var(--shadow-glow)] transition-all enabled:hover:-translate-y-0.5">
-              Save update
-            </button>
-          </fieldset>
-          {locked ? (
-            <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 font-ui text-sm text-amber-900">
-              Status is locked. Contact an admin to change it.
-            </p>
-          ) : (
-            <p className="mt-2 text-xs text-muted">
-              Marking <b className="text-ink">published</b> stamps the actual publish time automatically.
-            </p>
+        <>
+          <ReadOnlyNotice what="update this task" className="mt-6" />
+          {proofs.length > 0 && (
+            <div className="mt-6 card p-6">
+              <ProofGallery proofs={proofs} code={code} taskId={task.id} />
+            </div>
           )}
-        </form>
-      </Reveal>
-      </>
+        </>
+      ) : (
+        <Reveal delay={0.08}>
+          <StatusUpdateForm
+            taskId={task.id}
+            code={code}
+            universityId={task.university_id as string}
+            userId={access.id}
+            isStaff={isStaff}
+            isFullAdmin={canAdminEdit}
+            locked={locked}
+            postPending={task.execution_status === "pending"}
+            statusOptions={statusOptions}
+            currentStatus={task.execution_status as string}
+            currentIssue={(task.issue_blocker as string | null) ?? ""}
+            publishAt={(task.publish_at as string | null) ?? null}
+            publishLabel={`${fmtIST(task.publish_at)} IST`}
+            proofs={proofs}
+          />
+        </Reveal>
       )}
     </div>
   );

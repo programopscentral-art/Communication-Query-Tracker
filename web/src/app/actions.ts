@@ -40,39 +40,62 @@ export async function syncSheetNow(_prev: SyncState, _fd: FormData): Promise<Syn
   }
 }
 
-/** BOA (or admin) updates a task's execution progress. RLS enforces access. */
-export async function updateTask(formData: FormData) {
+export type StatusState = { error?: string; message?: string; at?: number };
+
+/** Staff (or admin) save a post's status. Staff rules (0055, the database checks too):
+ *  Published only from the publish time and only with ≥ 1 proof image; Blocked /
+ *  Restricted any time; locked once set. Full admins: any status, any time. */
+export async function updateTaskStatus(_prev: StatusState, formData: FormData): Promise<StatusState> {
   const user = await requireAppUser();
   const supabase = await createClient();
 
   const id = String(formData.get("task_id"));
-  const status = String(formData.get("execution_status"));
+  const status = String(formData.get("execution_status") ?? "");
   const issue = (formData.get("issue_blocker") as string | null)?.trim() || null;
   const code = String(formData.get("code"));
+  if (!status) return { error: "Choose a status.", at: Date.now() };
 
-  const patch: Record<string, unknown> = {
-    execution_status: status,
-    issue_blocker: issue,
-    updated_by: user.id,
-  };
-  // Stamp the actual publish time when marking published.
-  if (status === "published") {
-    patch.actual_publish_date = new Date().toISOString();
+  if (user.role !== "admin" && status === "published") {
+    const { data: t } = await supabase.from("tasks").select("publish_at").eq("id", id).maybeSingle();
+    if (t?.publish_at && Date.now() < new Date(t.publish_at as string).getTime()) {
+      return { error: "You can mark this Published after its publish time.", at: Date.now() };
+    }
+    const { count } = await supabase.from("post_proofs").select("id", { count: "exact", head: true }).eq("task_id", id);
+    if (!count) return { error: "Upload at least one proof image before marking it Published.", at: Date.now() };
   }
+
+  const patch: Record<string, unknown> = { execution_status: status, issue_blocker: issue, updated_by: user.id };
+  if (status === "published") patch.actual_publish_date = new Date().toISOString(); // stamp the actual publish time
 
   const { error } = await supabase.from("tasks").update(patch).eq("id", id);
   if (error) {
-    // Locked for staff (migration 0034) — e.g. a stale tab. Reload the task page, which shows
-    // "Status is locked…", instead of the error page.
-    if (error.code === "42501") {
-      revalidatePath(`/u/${code}/task/${id}`);
-      redirect(`/u/${code}/task/${id}`);
-    }
-    throw new Error(error.message);
+    // The database's own messages are written for people (status locked, not before the
+    // publish time, proof missing) — show them on the form.
+    return { error: error.code === "42501" ? error.message : `Couldn't save: ${error.message}`, at: Date.now() };
   }
-
   revalidatePath(`/u/${code}/task/${id}`);
   revalidatePath(`/u/${code}`);
+  return { message: "Saved ✓", at: Date.now() };
+}
+
+/** Remove a proof image (0055). Staff: only their own, while the post is pending; full
+ *  admins: any image, any time. The database decides (row rules) and records it in History;
+ *  the file is then removed from storage by the server. */
+export async function deleteProof(_prev: StatusState, formData: FormData): Promise<StatusState> {
+  await requireAppUser();
+  const supabase = await createClient();
+  const id = String(formData.get("proof_id") ?? "");
+  const code = String(formData.get("code") ?? "");
+  const taskId = String(formData.get("task_id") ?? "");
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return { error: "Unknown image.", at: Date.now() };
+  const { data, error } = await supabase.from("post_proofs").delete().eq("id", id).select("storage_path");
+  if (error) return { error: `Couldn't remove the image: ${error.message}`, at: Date.now() };
+  if (!data?.length) return { error: "You can't remove this image (only your own, while the post is pending).", at: Date.now() };
+  const { createAdminClient } = await import("@/lib/supabase/admin");
+  await createAdminClient().storage.from("post-proofs").remove([data[0].storage_path as string]);
+  revalidatePath(`/u/${code}/task/${taskId}`);
+  revalidatePath("/admin/tasks");
+  return { message: "Image removed.", at: Date.now() };
 }
 
 // The post "Send reminder now" (sendReminderNow → enqueue_manual_reminder) was removed
@@ -109,15 +132,19 @@ export async function updateTaskFull(formData: FormData) {
   redirect(`/u/${code}/task/${id}`);
 }
 
-/** Admin-only delete of a task (cascades its reminders; audited). */
-export async function deleteTask(formData: FormData) {
+/** Admin-only delete of a task (cascades its reminders; audited). A post with proof
+ *  images can't be deleted (0055) — the message is returned instead of the error page. */
+export async function deleteTask(formData: FormData): Promise<{ error?: string } | void> {
   await requireWriteAdmin();
   const supabase = await createClient();
   const id = s(formData, "task_id");
   const code = s(formData, "code");
 
   const { error } = await supabase.from("tasks").delete().eq("id", id);
-  if (error) throw new Error(error.message);
+  if (error) {
+    if (error.code === "23503") return { error: error.message }; // "…Delete its proof images first."
+    throw new Error(error.message);
+  }
 
   revalidatePath(`/u/${code}`);
   revalidatePath("/admin/schedule");

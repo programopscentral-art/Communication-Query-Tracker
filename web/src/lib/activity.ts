@@ -12,6 +12,8 @@ export type Changes = {
   data_source_admin?: { change?: "added" | "removed"; email?: string; name?: string };
   // 0051: go-live date
   go_live_date?: Change;
+  // 0055: proof of publishing
+  proof?: { change?: string; count?: number; file?: string; by_admin?: boolean };
   // 0054: Admin → Lists
   university?: { change?: string; from?: string; to?: string; name?: string; code?: string };
   batch?: { change?: string; from?: string; to?: string; name?: string; posts?: number; events?: number };
@@ -40,6 +42,11 @@ export function describeChange(changes: Changes | null): string[] {
   if (changes.data_source_mode) {
     const f = String(changes.data_source_mode.from), t = String(changes.data_source_mode.to);
     return [`🔀 Data source: ${SOURCE_LABEL[f] ?? f} → ${SOURCE_LABEL[t] ?? t}`];
+  }
+  if (changes.proof) {
+    const p = changes.proof;
+    if (p.change === "uploaded") return [`📷 Proof uploaded (${p.count ?? 1} image${p.count === 1 ? "" : "s"})`];
+    if (p.change === "removed") return [`🗑️ Proof image removed${p.by_admin ? " by an admin" : ""}`];
   }
   if (changes.university) {
     const u = changes.university;
