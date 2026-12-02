@@ -296,6 +296,50 @@ export async function upsertAssignment(formData: FormData) {
   revalidatePath(`/admin/staff/${boaId}`);
 }
 
+export type LinkState = { error?: string; message?: string; at?: number };
+
+/** Turn "Receive reminders" on / off for ONE university link of a staff member (full
+ *  admins). This is the tick the reminder engine and Admin → Teams use for Heads-up /
+ *  Last call / Follow-up and for report reminders. Recorded in History. */
+export async function setLinkReminders(_prev: LinkState, formData: FormData): Promise<LinkState> {
+  const me = await requireAdmin();
+  if (!isFullAdmin(me)) return { error: READ_ONLY_MESSAGE, at: Date.now() };
+  const supabase = await createClient();
+  const boaId = s(formData, "boa_id");
+  const uniId = s(formData, "university_id");
+  const scope = s(formData, "team_scope");
+  const on = s(formData, "on") === "true";
+
+  const { data, error } = await supabase
+    .from("university_boas")
+    .update({ receive_reminders: on })
+    .eq("boa_id", boaId)
+    .eq("university_id", uniId)
+    .eq("team_scope", scope)
+    .select("receive_reminders, universities(name), boas(name)");
+  if (error) return { error: `Couldn't save: ${error.message}`, at: Date.now() };
+  if (!data?.length) return { error: "That assignment wasn't found — reload the page.", at: Date.now() };
+  const row = data[0] as unknown as { universities: { name: string } | null; boas: { name: string } | null };
+  const uni = row.universities?.name ?? "the university";
+  const who = row.boas?.name ?? "this person";
+
+  // History (who, which university, on / off). audit_log is written only by the database
+  // and the service connection — the signed-in admin is recorded as the actor.
+  const { createAdminClient } = await import("@/lib/supabase/admin");
+  await createAdminClient().from("audit_log").insert({
+    actor_id: me.id,
+    entity: "staff_link",
+    entity_id: boaId,
+    action: "update",
+    changes: { staff_link: { change: on ? "reminders_on" : "reminders_off", staff: who, university: uni, team_scope: scope || "All teams" } },
+  });
+
+  revalidatePath(`/admin/staff/${boaId}`);
+  revalidatePath("/admin/staff");
+  revalidatePath("/admin/teams");
+  return { message: on ? `Reminders ON — ${who} will be tagged for ${uni}.` : `Reminders OFF — ${who} won't be tagged for ${uni} (Escalation still tags PM / COS by role).`, at: Date.now() };
+}
+
 export async function removeAssignment(formData: FormData) {
   await requireWriteAdmin();
   const supabase = await createClient();

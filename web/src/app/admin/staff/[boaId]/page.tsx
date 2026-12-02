@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { updateStaff, upsertAssignment, removeAssignment, setAdminAccess } from "@/app/actions";
 import { Reveal } from "@/components/ui/Reveal";
 import { waLink } from "@/lib/format";
+import { LinkRemindersToggle } from "./LinkRemindersToggle";
 
 const TEAM_SCOPES = [
   { value: "", label: "All teams" },
@@ -58,7 +59,7 @@ export default async function EditStaff({ params }: { params: Promise<{ boaId: s
           </div>
           <label className="flex items-center gap-2">
             <input type="checkbox" name="active" defaultChecked={boa.active} className="h-4 w-4 accent-[var(--color-accent)]" />
-            <span className="font-ui text-sm text-ink">Active (receives reminders)</span>
+            <span className="font-ui text-sm text-ink">Active</span>
           </label>
           {canEdit && <button className="rounded-full bg-ink px-5 py-2 font-ui text-sm font-semibold text-white transition-colors hover:bg-accent">Save details</button>}
           </fieldset>
@@ -68,21 +69,35 @@ export default async function EditStaff({ params }: { params: Promise<{ boaId: s
       {/* assignments */}
       <Reveal delay={0.1} className="mt-6">
         <div className="card p-6">
-          <p className="mb-3 font-ui text-sm font-semibold text-ink">University assignments</p>
+          <p className="font-ui text-sm font-semibold text-ink">University assignments</p>
+          <p className="mb-3 font-ui text-xs text-muted">
+            <b className="text-ink">Receive reminders</b> is per university: staff with it on are tagged on Heads-up, Last call and Follow-up and get
+            report reminders there (PM / COS are tagged on Escalation by role either way).
+          </p>
           <div className="space-y-2">
             {(assigns ?? []).map((a, i) => {
               const u = a.universities as unknown as { id: string; name: string; code: string } | null;
+              const scope = TEAM_SCOPES.find((t) => t.value === (a.team_scope ?? ""))?.label ?? a.team_scope;
               return (
-                <form key={i} action={removeAssignment} className="flex items-center justify-between rounded-lg border border-line px-4 py-2.5">
-                  <div>
-                    <span className="font-ui text-sm font-medium text-ink">{u?.name}</span>
-                    <span className="ml-2 text-xs capitalize text-muted">{a.role}{a.team_scope ? ` · ${a.team_scope}` : ""}{a.receive_reminders ? "" : " · muted"}</span>
+                <div key={i} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line px-4 py-2.5">
+                  <div className="min-w-0">
+                    <p className="font-ui text-sm font-medium text-ink">{u?.name}</p>
+                    <p className="font-ui text-xs text-muted">
+                      Role: <span className="capitalize text-ink">{a.role}</span> · Team: <span className="text-ink">{scope}</span>
+                    </p>
                   </div>
-                  <input type="hidden" name="boa_id" value={boa.id} />
-                  <input type="hidden" name="university_id" value={u?.id ?? ""} />
-                  <input type="hidden" name="team_scope" value={a.team_scope} />
-                  {canEdit && <button className="font-ui text-xs font-semibold text-danger hover:underline">Remove</button>}
-                </form>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <LinkRemindersToggle boaId={boa.id} universityId={u?.id ?? ""} teamScope={a.team_scope ?? ""} on={!!a.receive_reminders} canEdit={canEdit} />
+                    {canEdit && (
+                      <form action={removeAssignment}>
+                        <input type="hidden" name="boa_id" value={boa.id} />
+                        <input type="hidden" name="university_id" value={u?.id ?? ""} />
+                        <input type="hidden" name="team_scope" value={a.team_scope} />
+                        <button className="font-ui text-xs font-semibold text-danger hover:underline">Remove</button>
+                      </form>
+                    )}
+                  </div>
+                </div>
               );
             })}
             {(assigns ?? []).length === 0 && <p className="text-sm text-muted">No assignments yet.</p>}
@@ -108,7 +123,8 @@ export default async function EditStaff({ params }: { params: Promise<{ boaId: s
               <input type="checkbox" name="receive_reminders" defaultChecked className="h-4 w-4 accent-[var(--color-accent)]" />
               <span className="font-ui text-sm text-ink">Receive reminders</span>
             </label>
-            <button className="rounded-full sm:col-span-2 bg-accent px-5 py-2 font-ui text-sm font-semibold text-white transition-all hover:-translate-y-0.5">Add / update assignment</button>
+            <button className="rounded-full sm:col-span-2 bg-accent px-5 py-2 font-ui text-sm font-semibold text-white transition-all hover:-translate-y-0.5">Add assignment</button>
+            <p className="font-ui text-[11px] text-muted sm:col-span-2">For a university already listed above, use its Receive reminders button instead.</p>
           </form>
           )}
         </div>

@@ -12,6 +12,8 @@ export type Changes = {
   data_source_admin?: { change?: "added" | "removed"; email?: string; name?: string };
   // 0051: go-live date
   go_live_date?: Change;
+  // Staff page: per-university "Receive reminders"
+  staff_link?: { change?: string; staff?: string; university?: string; team_scope?: string };
   // 0055: proof of publishing
   proof?: { change?: string; count?: number; file?: string; by_admin?: boolean };
   // 0054: Admin → Lists
@@ -42,6 +44,10 @@ export function describeChange(changes: Changes | null): string[] {
   if (changes.data_source_mode) {
     const f = String(changes.data_source_mode.from), t = String(changes.data_source_mode.to);
     return [`🔀 Data source: ${SOURCE_LABEL[f] ?? f} → ${SOURCE_LABEL[t] ?? t}`];
+  }
+  if (changes.staff_link) {
+    const l = changes.staff_link;
+    return [`🔔 Receive reminders ${l.change === "reminders_on" ? "ON" : "OFF"}: ${l.staff ?? "staff"} at ${l.university ?? "a university"}`];
   }
   if (changes.proof) {
     const p = changes.proof;
