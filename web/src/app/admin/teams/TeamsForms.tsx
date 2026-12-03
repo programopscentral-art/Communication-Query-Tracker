@@ -35,6 +35,64 @@ function Msg({ state }: { state: TeamsFormState }) {
 
 const label = "mb-1 block font-ui text-[10px] uppercase tracking-wider text-muted";
 
+export type UniStatus = "on" | "off" | "nohook";
+const UNI_FILTERS: { key: "all" | UniStatus; label: string }[] = [
+  { key: "all", label: "All" },
+  { key: "on", label: "On" },
+  { key: "off", label: "Off" },
+  { key: "nohook", label: "No webhook yet" },
+];
+
+/** The Universities card's list with a search box and On / Off / No webhook yet filters (counts on each). */
+export function UniversityFilterList({ items }: { items: { key: string; search: string; status: UniStatus; node: ReactNode }[] }) {
+  const [q, setQ] = useState("");
+  const [show, setShow] = useState<"all" | UniStatus>("all");
+  const k = q.trim().toLowerCase();
+  const matching = k ? items.filter((i) => i.search.includes(k)) : items;
+  const count = (f: "all" | UniStatus) => (f === "all" ? matching.length : matching.filter((i) => i.status === f).length);
+  const shown = show === "all" ? matching : matching.filter((i) => i.status === show);
+  return (
+    <>
+      <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+        <input
+          type="search"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Search by name, board code or channel"
+          aria-label="Search universities"
+          className="filter-input w-full sm:max-w-xs"
+        />
+        <div role="group" aria-label="Show universities" className="flex flex-wrap gap-1.5">
+          {UNI_FILTERS.map((f) => {
+            const on = show === f.key;
+            return (
+              <button
+                key={f.key}
+                type="button"
+                aria-pressed={on}
+                onClick={() => setShow(f.key)}
+                className={`min-h-9 rounded-full border px-3 py-1 font-ui text-xs font-semibold transition-colors ${
+                  on ? "border-ink bg-ink text-white" : "border-line text-muted hover:border-accent hover:text-ink"
+                }`}
+              >
+                {f.label} ({count(f.key)})
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <ul className="mt-2 divide-y divide-line-soft">
+        {shown.map((i) => <li key={i.key} className="py-4">{i.node}</li>)}
+      </ul>
+      {shown.length === 0 && (
+        <p className="mt-3 font-ui text-sm text-muted" aria-live="polite">
+          No university matches{k ? ` “${q.trim()}”` : ""}{show !== "all" ? ` under “${UNI_FILTERS.find((f) => f.key === show)!.label}”` : ""}.
+        </p>
+      )}
+    </>
+  );
+}
+
 /** A collapsible block inside the Settings card; the closed row shows the current values. */
 export function SettingsDropdown({ title, summary, children }: { title: string; summary: string; children: ReactNode }) {
   return (

@@ -5,7 +5,7 @@ import { istWindow } from "@/lib/time";
 import { inQuietWindow, isTaggableEmail } from "@/lib/teamsCard";
 import { Reveal } from "@/components/ui/Reveal";
 import { ReadOnlyNotice } from "@/components/ReadOnlyNotice";
-import { TeamsSettingsForm, UniversityToggle, WebhookForm, RemoveWebhookButton, TestCardForm, ReminderStepsForm, SettingsDropdown } from "./TeamsForms";
+import { TeamsSettingsForm, UniversityToggle, WebhookForm, RemoveWebhookButton, TestCardForm, ReminderStepsForm, SettingsDropdown, UniversityFilterList, type UniStatus } from "./TeamsForms";
 import { STEP_COLUMNS, reminderLabel, roleOf, scheduleSummary, type ReminderStep } from "@/lib/reminderSteps";
 
 export const dynamic = "force-dynamic";
@@ -49,7 +49,7 @@ export default async function TeamsPage() {
       .select("teams_enabled, teams_quiet_start, teams_quiet_end, teams_max_late_min, last_teams_run_at, last_teams_run_ok, last_teams_run_message, whatsapp_enabled")
       .eq("id", 1)
       .single(),
-    supabase.from("universities").select("id, name, code, active").order("name"),
+    supabase.from("universities").select("id, name, code, active, hidden").order("name"),
     supabase.from("university_teams").select("university_id, enabled, channel_name, webhook_hint, webhook_saved_at, webhook_saved_by, last_test_at, last_test_ok, last_test_message, last_error_at, last_error"),
     supabase.from("university_boas").select("university_id, receive_reminders, boas(id, name, email, active, designation)"),
     supabase
@@ -101,7 +101,12 @@ export default async function TeamsPage() {
     }
     return groups;
   };
-  const allUnis = ((unis.data ?? []) as { id: string; name: string; code: string; active: boolean }[]).filter((u) => u.active !== false);
+  // Hidden universities (Admin → Lists) are left out — unless one still has a webhook or Teams on,
+  // so it can always be switched off here.
+  const allUnis = ((unis.data ?? []) as { id: string; name: string; code: string; active: boolean; hidden: boolean }[])
+    .filter((u) => u.active !== false)
+    .filter((u) => !u.hidden || byUni.get(u.id)?.webhook_hint || byUni.get(u.id)?.enabled);
+  const statusOf = (id: string): UniStatus => (byUni.get(id)?.enabled ? "on" : byUni.get(id)?.webhook_hint ? "off" : "nohook");
   // Universities with a webhook first, then the rest.
   const ordered = [...allUnis].sort((a, b) => Number(!!byUni.get(b.id)?.webhook_hint) - Number(!!byUni.get(a.id)?.webhook_hint));
   const brokenUnis = allUnis.filter((u) => byUni.get(u.id)?.last_error);
@@ -233,14 +238,18 @@ export default async function TeamsPage() {
             Each university needs its own channel in the “PingBoard Reminders” team, with the workflow “Send webhook alerts to a channel”.
             Paste that workflow&apos;s URL here — it&apos;s stored in the vault and never shown again.
           </p>
-          <ul className="mt-4 divide-y divide-line-soft">
-            {ordered.map((u) => {
+          <UniversityFilterList
+            items={ordered.map((u) => {
               const c = byUni.get(u.id);
               const groups = tagGroups(u.id);
               const everyone = new Map(groups.flatMap((g) => g.people).map((p) => [p.id, p]));
               const untaggable = [...everyone.values()].filter((p) => !isTaggableEmail(p.email));
-              return (
-                <li key={u.id} className="py-4">
+              return {
+                key: u.id,
+                status: statusOf(u.id),
+                search: [u.name, u.code, c?.channel_name ?? ""].join(" ").toLowerCase(),
+                node: (
+                <>
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <p className="font-ui text-sm font-semibold text-ink">
@@ -312,10 +321,11 @@ export default async function TeamsPage() {
                       )}
                     </div>
                   </details>
-                </li>
-              );
+                </>
+                ),
+              };
             })}
-          </ul>
+          />
         </div>
       </Reveal>
 
