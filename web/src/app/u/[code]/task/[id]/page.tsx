@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { requireUniversityAccess, isFullAdmin } from "@/lib/auth";
+import { requireUniversityAccess, isFullAdmin, hasAdminAccess } from "@/lib/auth";
 import { ReadOnlyNotice } from "@/components/ReadOnlyNotice";
 import { createClient } from "@/lib/supabase/server";
 import { fmtIST } from "@/lib/format";
@@ -33,6 +33,15 @@ export default async function TaskDetail({ params }: { params: Promise<{ code: s
   const uni = task.universities as { name: string; code: string } | null;
   // The task must be viewed under its own university (edit rights are per-university).
   if (uni && uni.code !== code) redirect(`/u/${uni.code}/task/${id}`);
+
+  // "Created …" (0061): only posts with a known creator (+ New). Admins (full + read-only) also see who;
+  // university staff see only when.
+  const creatorId = (task.created_source_by as string | null) ?? null;
+  let creatorName: string | null = null;
+  if (creatorId && hasAdminAccess(access)) {
+    const { data: cu } = await supabase.from("app_users").select("full_name, email").eq("id", creatorId).maybeSingle();
+    creatorName = (cu?.full_name as string | null) || (cu?.email as string | null) || "Unknown";
+  }
 
   // Full admins may set any status at any time. University staff choose Published / Blocked /
   // Restricted once; after the status leaves "pending" it's locked for them.
@@ -121,6 +130,13 @@ export default async function TaskDetail({ params }: { params: Promise<{ code: s
             >
               View poster ↗
             </a>
+          )}
+
+          {creatorId && (
+            <p className="mt-6 border-t border-line pt-4 font-ui text-xs text-muted">
+              Created {fmtIST(task.created_at as string)}
+              {creatorName && <> by <span className="text-ink">{creatorName}</span></>}
+            </p>
           )}
         </div>
       </Reveal>
