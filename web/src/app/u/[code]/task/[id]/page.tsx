@@ -89,7 +89,14 @@ export default async function TaskDetail({ params }: { params: Promise<{ code: s
           <div className="mb-5 flex flex-wrap items-center gap-2">
             <PriorityBadge priority={task.priority} />
             <StatusBadge status={task.execution_status} />
-            <span className="ml-auto">
+            {/* Top right on wider screens; its own line under the badges on phones (hidden when empty). */}
+            <span className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1 empty:hidden sm:ml-auto sm:basis-auto sm:justify-end">
+              {creatorId && (
+                <span className="font-ui text-xs text-muted">
+                  Created {fmtIST(task.created_at as string)}
+                  {creatorName && <> by <span className="text-ink">{creatorName}</span></>}
+                </span>
+              )}
               <ViewInSheet gid={task.source_gid} row={task.source_row} />
             </span>
           </div>
@@ -130,13 +137,6 @@ export default async function TaskDetail({ params }: { params: Promise<{ code: s
             >
               View poster ↗
             </a>
-          )}
-
-          {creatorId && (
-            <p className="mt-6 border-t border-line pt-4 font-ui text-xs text-muted">
-              Created {fmtIST(task.created_at as string)}
-              {creatorName && <> by <span className="text-ink">{creatorName}</span></>}
-            </p>
           )}
         </div>
       </Reveal>
