@@ -2,16 +2,13 @@
 
 import { useActionState, useEffect, useRef, useState, useTransition } from "react";
 import { updateTaskStatus, deleteProof, type StatusState } from "@/app/actions";
-import { createClient } from "@/lib/supabase/client";
-import { compressImage, proofPath, saveEnabled, MAX_PROOFS, PROOF_BUCKET } from "@/lib/proof";
+import { compressImage, saveEnabled, MAX_PROOFS } from "@/lib/proof";
 
 export type ProofItem = { id: string; url: string | null; mine: boolean; uploadedAt: string };
 
 type Props = {
   taskId: string;
   code: string;
-  universityId: string;
-  userId: string;
   isStaff: boolean;        // university staff (BOA / PMA) — the publish-time + proof rules apply
   isFullAdmin: boolean;    // any status any time; may remove any proof image
   locked: boolean;         // staff: status already set → locked
@@ -83,10 +80,8 @@ export function StatusUpdateForm(p: Props) {
           required={needProof}
           canUpload={canUpload}
           canRemove={(x) => p.isFullAdmin || (x.mine && p.postPending)}
-          universityId={p.universityId}
           taskId={p.taskId}
           code={p.code}
-          userId={p.userId}
           onAdded={(x) => setProofs((list) => [...list, x])}
           onRemoved={(id) => setProofs((list) => list.filter((y) => y.id !== id))}
           onBusy={setUploading}
@@ -130,16 +125,14 @@ function CameraIcon({ className = "" }: { className?: string }) {
 
 /** Proof of publishing: upload box (files / gallery), thumbnails with ×, "Add another". */
 function ProofSection({
-  proofs, required, canUpload, canRemove, universityId, taskId, code, userId, onAdded, onRemoved, onBusy,
+  proofs, required, canUpload, canRemove, taskId, code, onAdded, onRemoved, onBusy,
 }: {
   proofs: ProofItem[];
   required: boolean;
   canUpload: boolean;
   canRemove: (x: ProofItem) => boolean;
-  universityId: string;
   taskId: string;
   code: string;
-  userId: string;
   onAdded: (x: ProofItem) => void;
   onRemoved: (id: string) => void;
   onBusy: (b: boolean) => void;
@@ -164,7 +157,6 @@ function ProofSection({
     const notes: string[] = [];
     if (picked.length > room) notes.push(`Only ${MAX_PROOFS} images per post — the first ${room} ${room === 1 ? "was" : "were"} used.`);
     onBusy(true);
-    const supabase = createClient();
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
       setProgress({ done: i, total: files.length, label: `Preparing ${i + 1} of ${files.length}…` });
@@ -179,23 +171,15 @@ function ProofSection({
           throw new Error(/2 MB/.test(m) ? `“${file.name}” is still too big after compressing — crop it to the post.` : `Couldn't read “${file.name}”. Take a screenshot or save it as JPG / PNG.`);
         }
         setProgress({ done: i, total: files.length, label: `Uploading ${i + 1} of ${files.length}…` });
-        const path = proofPath(universityId, taskId);
-        // Record first, then upload; if the upload fails the record is removed again (no orphans).
-        const { data: row, error: re } = await supabase
-          .from("post_proofs")
-          .insert({ task_id: taskId, university_id: universityId, storage_path: path, size_bytes: blob.size, mime: "image/jpeg", uploaded_by: userId })
-          .select("id, uploaded_at")
-          .single();
-        if (re) throw isNetworkError(re.message) ? new NetworkError() : new Error(re.message);
-        const { error: ue } = await supabase.storage.from(PROOF_BUCKET).upload(path, blob, { contentType: "image/jpeg", upsert: false });
-        if (ue) {
-          await supabase.from("post_proofs").delete().eq("id", row.id);
-          throw isNetworkError(ue.message) ? new NetworkError() : new Error(`Upload failed for “${file.name}”: ${ue.message}`);
-        }
-        onAdded({ id: row.id as string, url: URL.createObjectURL(blob), mine: true, uploadedAt: row.uploaded_at as string });
+        // Through PingBoard's own server (api/proofs): image + record saved together, same rules.
+        const row = await sendProof(blob, taskId, code);
+        onAdded({ id: row.id, url: URL.createObjectURL(blob), mine: true, uploadedAt: row.uploadedAt });
       } catch (e) {
         if (e instanceof NetworkError || (e instanceof Error && isNetworkError(e.message))) {
           notes.push(NETWORK_MESSAGE);
+          setRetryFiles(files.slice(i));
+        } else if (e instanceof RetryableError) {
+          notes.push(e.message);
           setRetryFiles(files.slice(i));
         } else {
           notes.push(e instanceof Error ? e.message : `Couldn't upload “${file.name}”.`);
@@ -323,8 +307,32 @@ function ProofSection({
 
 /** The browser couldn't reach the upload server at all (offline, blocked by a network filter / ad-blocker / VPN). */
 class NetworkError extends Error {}
+/** A server-side hiccup: show its message and offer Retry. */
+class RetryableError extends Error {}
 const NETWORK_MESSAGE =
   "Couldn't reach the upload server — your connection dropped or this network is blocking it. Check your internet, or switch to mobile data / turn off any ad-blocker or VPN, then tap Retry.";
+/** POST one compressed image to /api/proofs. Throws NetworkError if the server can't be reached. */
+async function sendProof(blob: Blob, taskId: string, code: string): Promise<{ id: string; uploadedAt: string }> {
+  const fd = new FormData();
+  fd.set("task_id", taskId);
+  fd.set("code", code);
+  fd.set("file", blob, "proof.jpg");
+  let res: Response;
+  try {
+    res = await fetch("/api/proofs", { method: "POST", body: fd, credentials: "same-origin" });
+  } catch {
+    throw new NetworkError();
+  }
+  const isJson = (res.headers.get("content-type") ?? "").includes("application/json");
+  const body = (isJson ? await res.json().catch(() => ({})) : {}) as { id?: string; uploadedAt?: string; error?: string };
+  // Server hiccup (ours or the storage behind it) → worth retrying.
+  if (res.status >= 500) throw new RetryableError(body.error || "The image couldn't be saved just now. Please try again.");
+  // Signed out → the proxy redirects to the login page (HTML, not our JSON).
+  if (res.redirected || !isJson) throw new Error("Your session has ended — reload the page and sign in again.");
+  if (!res.ok || !body.id) throw new Error(body.error || "The image couldn't be saved. Please try again.");
+  return { id: body.id, uploadedAt: body.uploadedAt ?? new Date().toISOString() };
+}
+
 /** Raw browser messages for a request that never got an answer (Chrome, Firefox, Safari, Node), as passed through by supabase-js. */
 function isNetworkError(msg: string): boolean {
   return /failed to fetch|networkerror|load failed|fetch failed|network request failed|err_internet_disconnected/i.test(msg);

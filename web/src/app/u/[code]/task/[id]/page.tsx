@@ -155,8 +155,6 @@ export default async function TaskDetail({ params }: { params: Promise<{ code: s
           <StatusUpdateForm
             taskId={task.id}
             code={code}
-            universityId={task.university_id as string}
-            userId={access.id}
             isStaff={isStaff}
             isFullAdmin={canAdminEdit}
             locked={locked}

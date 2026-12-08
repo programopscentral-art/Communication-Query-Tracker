@@ -17,12 +17,6 @@ export function saveEnabled(s: {
   return s.timeReached && s.proofCount >= 1;
 }
 
-/** "<university>/<post>/<random>.jpg" — the storage rules read the first two parts. */
-export function proofPath(universityId: string, taskId: string): string {
-  const rand = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  return `${universityId}/${taskId}/${rand}.jpg`;
-}
-
 /** Shrink a photo / screenshot in the browser: longest side ≤ 1600 px, JPEG 0.8 (~200–500 KB). */
 export async function compressImage(file: File): Promise<Blob> {
   if (!file.type.startsWith("image/")) throw new Error("Please choose an image (JPEG, PNG or WebP).");
