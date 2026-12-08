@@ -3,7 +3,7 @@ import { requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { fmtIST } from "@/lib/format";
 import { dateWindow } from "@/lib/time";
-import { describeChange, type Changes } from "@/lib/activity";
+import { describeChange, describeGroupChangeFor, type Changes } from "@/lib/activity";
 import { Reveal } from "@/components/ui/Reveal";
 import { DateSearch } from "@/components/DateSearch";
 
@@ -134,9 +134,12 @@ export default async function HistoryHome({
 export function ActivityFeed({
   items,
   showUni,
+  forUniversityId,
 }: {
   items: Activity[];
   showUni?: boolean;
+  /** On a university's History page: describe group actions (0062) from that university's side. */
+  forUniversityId?: string;
 }) {
   if (items.length === 0)
     return (
@@ -151,7 +154,9 @@ export function ActivityFeed({
           <span className="absolute left-0 top-1.5 h-2.5 w-2.5 rounded-full border-2 border-accent bg-surface" />
           <p className="font-ui text-sm font-medium text-ink">{a.actor_name}</p>
           <p className="text-xs text-muted">
-            {describeChange(a.changes).join(" · ") || a.channel || "Updated task"}
+            {(forUniversityId && a.changes?.post_group
+              ? describeGroupChangeFor(a.changes.post_group, forUniversityId, a.actor_name)
+              : describeChange(a.changes).join(" · ")) || a.channel || "Updated task"}
             {showUni && a.university_name ? ` — ${a.university_name}` : ""}
           </p>
           <p className="mt-0.5 text-[11px] text-muted">{fmtIST(a.created_at)}</p>

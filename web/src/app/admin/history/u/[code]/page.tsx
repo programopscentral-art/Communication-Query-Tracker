@@ -32,12 +32,24 @@ export default async function UniversityHistory({ params }: { params: Promise<{ 
     : { data: [] };
   const actByBoa = new Map((acts ?? []).map((a) => [a.boa_id as string, a]));
 
-  const { data: timeline } = await supabase
-    .from("v_recent_activity")
-    .select("*")
-    .eq("university_code", code)
-    .order("created_at", { ascending: false })
-    .limit(30);
+  const [{ data: postTimeline }, { data: groupTimeline }] = await Promise.all([
+    supabase
+      .from("v_recent_activity")
+      .select("*")
+      .eq("university_code", code)
+      .order("created_at", { ascending: false })
+      .limit(30),
+    // 0062: group Edit all / Delete entries that touched this university (one entry per group action).
+    supabase
+      .from("v_recent_activity")
+      .select("*")
+      .contains("changes", { post_group: { university_ids: [uni.university_id] } })
+      .order("created_at", { ascending: false })
+      .limit(30),
+  ]);
+  const timeline = [...(postTimeline ?? []), ...(groupTimeline ?? [])]
+    .sort((a, b) => Date.parse(b.created_at as string) - Date.parse(a.created_at as string))
+    .slice(0, 30);
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
@@ -116,7 +128,8 @@ export default async function UniversityHistory({ params }: { params: Promise<{ 
           <div className="card p-5">
             <h2 className="mb-4 font-ui text-sm font-semibold text-ink">Activity timeline</h2>
             <ActivityFeed
-              items={(timeline ?? []).map((a) => ({
+              forUniversityId={uni.university_id as string}
+              items={timeline.map((a) => ({
                 id: a.id as number,
                 created_at: a.created_at as string,
                 actor_name: a.actor_name as string,

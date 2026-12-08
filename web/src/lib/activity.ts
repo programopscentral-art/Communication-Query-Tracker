@@ -19,7 +19,70 @@ export type Changes = {
   // 0054: Admin → Lists
   university?: { change?: string; from?: string; to?: string; name?: string; code?: string };
   batch?: { change?: string; from?: string; to?: string; name?: string; posts?: number; events?: number };
+  // 0062: My posts → Edit all / Delete (one entry per group action)
+  post_group?: PostGroupChange;
 };
+
+export type PostGroupChange = {
+  change?: "edited" | "deleted";
+  message?: string;
+  fields?: Record<string, Change>;
+  total?: number;
+  updated?: number;
+  unchanged?: number;
+  done?: number;
+  deleted?: number;
+  kept_done?: number;
+  kept_proof?: number;
+  universities?: { id: string; name: string | null; result: string; status?: string }[];
+  university_ids?: string[];
+};
+
+/** Group-edit patch keys (tasks columns) → History labels. */
+const GROUP_FIELD_LABEL: Record<string, string> = {
+  team: "team", update_type: "update type", category: "category", priority: "priority",
+  channel: "channel", content_type: "content type", target_audience: "audience",
+  message_content: "message", poster_drive_link: "poster", publish_at: "publish time",
+  special_instructions: "instructions", batches: "batches",
+};
+
+function groupFields(g: PostGroupChange): string {
+  return Object.keys(g.fields ?? {}).map((f) => GROUP_FIELD_LABEL[f] ?? f).join(", ");
+}
+
+function groupMessage(g: PostGroupChange): string {
+  const m = (g.message ?? "").replace(/\s+/g, " ").trim();
+  return m ? ` “${m.length > 50 ? `${m.slice(0, 49)}…` : m}”` : "";
+}
+
+/** Main History feed: one line for the whole group. */
+export function describeGroupChange(g: PostGroupChange): string {
+  if (g.change === "deleted") {
+    const parts = [`deleted ${g.deleted ?? 0} of ${g.total ?? 0}`];
+    if (g.kept_done) parts.push(`${g.kept_done} kept (already done)`);
+    if (g.kept_proof) parts.push(`${g.kept_proof} kept (proof images)`);
+    return `🗑️ Group delete${groupMessage(g)}: ${parts.join(", ")}`;
+  }
+  const parts = [`updated ${g.updated ?? 0} of ${g.total ?? 0}`];
+  if (g.done) parts.push(`${g.done} already done`);
+  if (g.unchanged) parts.push(`${g.unchanged} already had these values`);
+  return `✏️ Group edit${groupMessage(g)} (${groupFields(g)}): ${parts.join(", ")}`;
+}
+
+/** A university's History page: what the group action did to THAT university's post. */
+export function describeGroupChangeFor(g: PostGroupChange, universityId: string, actor: string): string {
+  const u = (g.universities ?? []).find((x) => x.id === universityId);
+  const status = u?.status ? (STATUS_LABEL[u.status] ?? u.status) : "";
+  const by = `by ${actor}`;
+  if (g.change === "deleted") {
+    if (u?.result === "deleted") return `🗑️ Deleted via group delete ${by}${groupMessage(g)}`;
+    if (u?.result === "kept_proof") return `Kept (has proof images) — group delete ${by}${groupMessage(g)}`;
+    return `Kept (already ${status || "done"}) — group delete ${by}${groupMessage(g)}`;
+  }
+  if (u?.result === "updated") return `✏️ Edited via group edit ${by} (${groupFields(g)})${groupMessage(g)}`;
+  if (u?.result === "unchanged") return `Already up to date — group edit ${by}${groupMessage(g)}`;
+  return `Not changed (already ${status || "done"}) — group edit ${by}${groupMessage(g)}`;
+}
 
 const SOURCE_LABEL: Record<string, string> = { sheet: "Google Sheet", ui: "This app (UI)" };
 
@@ -41,6 +104,7 @@ const FIELD_LABEL: Record<string, string> = {
 export function describeChange(changes: Changes | null): string[] {
   if (!changes) return [];
   const out: string[] = [];
+  if (changes.post_group) return [describeGroupChange(changes.post_group)];
   if (changes.data_source_mode) {
     const f = String(changes.data_source_mode.from), t = String(changes.data_source_mode.to);
     return [`🔀 Data source: ${SOURCE_LABEL[f] ?? f} → ${SOURCE_LABEL[t] ?? t}`];
