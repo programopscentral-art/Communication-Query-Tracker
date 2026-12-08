@@ -1,6 +1,6 @@
 "use server";
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
@@ -642,6 +642,9 @@ export async function createTaskEntry(formData: FormData) {
   const base = {
     origin: "ui",
     created_source_by: user.id,
+    // One id for every university's copy of this submission ("My posts" shows them as one row, 0061).
+    // Generated here on the server, never taken from the form.
+    post_group_id: randomUUID(),
     team: s(formData, "team") || null,
     entry_date: s(formData, "entry_date") || null,
     update_type: s(formData, "update_type") || null,
