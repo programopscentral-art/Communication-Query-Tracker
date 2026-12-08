@@ -12,7 +12,18 @@ import {
 const PAGE = 1000; // PostgREST returns at most 1000 rows per request
 const SHOW = 100; // groups shown at once; search narrows the rest
 
-type SP = { tab?: string; who?: string; q?: string };
+type SP = { tab?: string; who?: string; q?: string; edited?: string };
+
+/** "?edited=N-M-K-U" (set by Edit all, 0062) → "Updated N of M; K already done; U already had these values." */
+function editedNotice(v: string | undefined): string | null {
+  const m = (v ?? "").match(/^(\d+)-(\d+)-(\d+)-(\d+)$/);
+  if (!m) return null;
+  const [n, total, done, same] = m.slice(1).map(Number);
+  const parts = [`Updated ${n} of ${total}`];
+  if (done) parts.push(`${done} already done`);
+  if (same) parts.push(`${same} already had these values`);
+  return `${parts.join("; ")}.`;
+}
 
 /** Admin → Posts → My posts (0061). View only: every admin sees the + New posts they created;
  *  full admins can switch to Everyone (all posts with a known creator). Sheet posts have no creator. */
@@ -32,7 +43,7 @@ export default async function MyPosts({ searchParams }: { searchParams: Promise<
   for (let from = 0; ; from += PAGE) {
     let query = supabase
       .from("tasks")
-      .select("id, post_group_id, created_source_by, created_at, publish_at, channel, content_type, batches, execution_status, universities(name, code)")
+      .select("id, post_group_id, created_source_by, created_at, publish_at, channel, content_type, batches, execution_status, proof_count, universities(name, code)")
       .not("created_source_by", "is", null)
       .order("id")
       .range(from, from + PAGE - 1);
@@ -53,6 +64,7 @@ export default async function MyPosts({ searchParams }: { searchParams: Promise<
         content_type: (r.content_type as string | null) ?? null,
         batches: (r.batches as string[] | null) ?? null,
         execution_status: r.execution_status as string,
+        proof_count: (r.proof_count as number | null) ?? 0,
         university: (r.universities as unknown as { name: string; code: string } | null) ?? null,
       });
     }
@@ -87,6 +99,7 @@ export default async function MyPosts({ searchParams }: { searchParams: Promise<
   const uniPosts = groups.reduce((n, g) => n + g.posts.length, 0);
   const shown: MyPostsGroupView[] = groups.slice(0, SHOW).map((g) => ({
     key: g.key,
+    groupId: g.groupId,
     message: messageStart(messages.get(g.firstId)),
     channel: g.channel,
     contentType: g.contentType,
@@ -97,7 +110,7 @@ export default async function MyPosts({ searchParams }: { searchParams: Promise<
     published: g.published,
     blocked: g.blocked,
     pending: g.pending,
-    posts: g.posts.map((p) => ({ id: p.id, status: p.status, uniName: p.university?.name ?? "—", uniCode: p.university?.code ?? null })),
+    posts: g.posts.map((p) => ({ id: p.id, status: p.status, proofCount: p.proofCount, uniName: p.university?.name ?? "—", uniCode: p.university?.code ?? null })),
   }));
 
   const href = (patch: Partial<SP>) => {
@@ -188,6 +201,11 @@ export default async function MyPosts({ searchParams }: { searchParams: Promise<
           </Reveal>
 
           <Reveal delay={0.1} className="mt-6">
+            {full && editedNotice(sp.edited) && (
+              <p role="status" className="mb-3 rounded-xl border border-green-200 bg-green-50 px-4 py-2.5 font-ui text-sm text-success">
+                <strong>{editedNotice(sp.edited)}</strong>
+              </p>
+            )}
             {loadError ? (
               <p className="rounded-xl border border-danger/40 bg-danger/5 px-4 py-6 text-center text-sm text-danger">
                 Couldn&apos;t load the posts. Reload the page to try again.
@@ -198,7 +216,7 @@ export default async function MyPosts({ searchParams }: { searchParams: Promise<
               </p>
             ) : (
               <>
-                <MyPostsList groups={shown} />
+                <MyPostsList groups={shown} canManage={full} everyone={everyone} />
                 {total > SHOW && (
                   <p className="mt-4 text-center font-ui text-xs text-muted">
                     Showing the first {SHOW} of {total.toLocaleString("en-IN")} posts. Search to find the others.
