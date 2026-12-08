@@ -628,11 +628,17 @@ export async function createTaskEntry(formData: FormData) {
   const universityIds = [...new Set(formData.getAll("university_ids").map(String).filter(Boolean))];
   if (universityIds.length === 0) throw new Error("Please select at least one university.");
 
+  // Hidden universities (Admin → Lists) are left out of the picker; refuse them here too, so a stale or
+  // edited form can't add them. Concealed ones (0060) aren't readable at all, so they're refused the same way.
   const { data: unis } = await supabase
     .from("universities")
     .select("id, name, code")
-    .in("id", universityIds);
+    .in("id", universityIds)
+    .eq("hidden", false);
   if (!unis || unis.length === 0) throw new Error("Selected universities not found.");
+  if (unis.length !== universityIds.length) {
+    throw new Error("Some selected universities are hidden or no longer exist. Reload the page and pick again.");
+  }
 
   const publish_at = istLocalToUTC(s(formData, "publish_at") || null);
   const channel = s(formData, "channel") || null;

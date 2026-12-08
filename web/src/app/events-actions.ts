@@ -69,6 +69,9 @@ export async function createEvents(_prev: EventFormState, fd: FormData): Promise
   if (!isDate(date)) return err("Pick the event date.");
   if (end && (!isDate(end) || end < date)) return err("The end date must be on or after the start date.");
   if (!description) return err("Write the event description.");
+  // Hidden universities are left out of the picker; refuse them here too (concealed ones, 0060, aren't readable).
+  const { data: pickable } = await supabase.from("universities").select("id").in("id", uniIds).eq("hidden", false);
+  if ((pickable ?? []).length !== uniIds.length) return err("Some selected universities are hidden or no longer exist. Reload the page and pick again.");
 
   const base: Record<string, unknown> = {
     origin: "ui",

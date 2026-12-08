@@ -114,6 +114,8 @@ export async function saveTeamsWebhook(_prev: TeamsFormState, fd: FormData): Pro
   if (!u) return err(READ_ONLY_MESSAGE);
   const uni = s(fd, "university_id");
   if (!isUuid(uni)) return err("Unknown university.");
+  // The vault calls below use the service role: only for a university this admin can see (not concealed, 0060).
+  if (!(await universityName(uni))) return err("Unknown university.");
   const check = checkWebhookUrl(s(fd, "url"));
   if (!check.ok) return err(check.message);
   const channelName = s(fd, "channel_name").slice(0, 80) || null;
@@ -134,6 +136,7 @@ export async function removeTeamsWebhook(_prev: TeamsFormState, fd: FormData): P
   if (!u) return err(READ_ONLY_MESSAGE);
   const uni = s(fd, "university_id");
   if (!isUuid(uni)) return err("Unknown university.");
+  if (!(await universityName(uni))) return err("Unknown university.");
   const admin = createAdminClient();
   const { error } = await admin.rpc("set_teams_webhook", { p_university_id: uni, p_url: null, p_hint: null, p_by: u.email });
   if (error) return err("Couldn't remove the webhook.", `Database error ${error.code ?? ""}.`.trim());
