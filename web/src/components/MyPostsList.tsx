@@ -19,6 +19,8 @@ export type MyPostsGroupView = {
   posts: { id: string; status: string; uniName: string; uniCode: string | null }[];
 };
 
+const LEGEND = ["published", "pending", "in_progress", "blocked", "restricted"];
+
 /** My posts rows: one per group; click to see each university's post with its status. View only. */
 export function MyPostsList({ groups }: { groups: MyPostsGroupView[] }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -66,30 +68,42 @@ export function MyPostsList({ groups }: { groups: MyPostsGroupView[] }) {
               </span>
             </button>
             {isOpen && (
-              <div id={`grp-${g.key}`} className="flex flex-wrap gap-2 border-t border-line px-4 py-3">
-                {g.posts.map((p) => {
-                  const chip = (
-                    <>
-                      <span className="text-ink">{p.uniName}</span>
-                      <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${STATUS_STYLES[p.status] ?? "bg-gray-100 text-gray-700"}`}>
-                        {STATUS_LABEL[p.status] ?? p.status}
-                      </span>
-                    </>
-                  );
-                  return p.uniCode ? (
-                    <Link
-                      key={p.id}
-                      href={`/u/${p.uniCode}/task/${p.id}`}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-line bg-canvas px-2.5 py-1 font-ui text-xs transition-colors hover:border-accent"
-                    >
-                      {chip}
-                    </Link>
-                  ) : (
-                    <span key={p.id} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-canvas px-2.5 py-1 font-ui text-xs">
-                      {chip}
+              <div id={`grp-${g.key}`} className="border-t border-line px-4 py-3">
+                {/* The chip's colour is its status; the legend + hover / screen-reader text say it in words. */}
+                <p className="mb-2 flex flex-wrap gap-x-3 gap-y-1 font-ui text-[11px] text-muted">
+                  {LEGEND.filter((s) => g.posts.some((p) => p.status === s)).map((s) => (
+                    <span key={s} className="inline-flex items-center gap-1">
+                      <span aria-hidden className={`inline-block h-2.5 w-2.5 rounded-full ${STATUS_STYLES[s]}`} />
+                      {STATUS_LABEL[s]}
                     </span>
-                  );
-                })}
+                  ))}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {g.posts.map((p) => {
+                    const label = STATUS_LABEL[p.status] ?? p.status;
+                    const cls = `inline-flex items-center rounded-full px-2.5 py-1 font-ui text-xs font-medium ${STATUS_STYLES[p.status] ?? "bg-gray-100 text-gray-700"}`;
+                    const body = (
+                      <>
+                        {p.uniName}
+                        <span className="sr-only"> — {label}</span>
+                      </>
+                    );
+                    return p.uniCode ? (
+                      <Link
+                        key={p.id}
+                        href={`/u/${p.uniCode}/task/${p.id}`}
+                        title={`${p.uniName} — ${label}`}
+                        className={`${cls} ring-accent transition-shadow hover:ring-2 focus-visible:ring-2`}
+                      >
+                        {body}
+                      </Link>
+                    ) : (
+                      <span key={p.id} title={`${p.uniName} — ${label}`} className={cls}>
+                        {body}
+                      </span>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </li>
