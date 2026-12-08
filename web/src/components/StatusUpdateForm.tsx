@@ -147,14 +147,19 @@ function ProofSection({
   const filesRef = useRef<HTMLInputElement>(null);
   const [progress, setProgress] = useState<{ done: number; total: number; label: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Images not yet uploaded when the connection failed; "Retry" sends these again without re-picking.
+  const [retryFiles, setRetryFiles] = useState<File[]>([]);
   const [removing, startRemove] = useTransition();
   const n = proofs.length;
 
-  async function onFiles(list: FileList | null) {
-    if (!list?.length) return;
+  function onFiles(list: FileList | null) {
+    if (list?.length) void upload([...list]);
+  }
+
+  async function upload(picked: File[]) {
     setError(null);
+    setRetryFiles([]);
     const room = MAX_PROOFS - n;
-    const picked = [...list];
     const files = picked.slice(0, room);
     const notes: string[] = [];
     if (picked.length > room) notes.push(`Only ${MAX_PROOFS} images per post — the first ${room} ${room === 1 ? "was" : "were"} used.`);
@@ -181,15 +186,20 @@ function ProofSection({
           .insert({ task_id: taskId, university_id: universityId, storage_path: path, size_bytes: blob.size, mime: "image/jpeg", uploaded_by: userId })
           .select("id, uploaded_at")
           .single();
-        if (re) throw new Error(re.message);
+        if (re) throw isNetworkError(re.message) ? new NetworkError() : new Error(re.message);
         const { error: ue } = await supabase.storage.from(PROOF_BUCKET).upload(path, blob, { contentType: "image/jpeg", upsert: false });
         if (ue) {
           await supabase.from("post_proofs").delete().eq("id", row.id);
-          throw new Error(`Upload failed for “${file.name}”: ${ue.message}`);
+          throw isNetworkError(ue.message) ? new NetworkError() : new Error(`Upload failed for “${file.name}”: ${ue.message}`);
         }
         onAdded({ id: row.id as string, url: URL.createObjectURL(blob), mine: true, uploadedAt: row.uploaded_at as string });
       } catch (e) {
-        notes.push(e instanceof Error ? e.message : `Couldn't upload “${file.name}”.`);
+        if (e instanceof NetworkError || (e instanceof Error && isNetworkError(e.message))) {
+          notes.push(NETWORK_MESSAGE);
+          setRetryFiles(files.slice(i));
+        } else {
+          notes.push(e instanceof Error ? e.message : `Couldn't upload “${file.name}”.`);
+        }
         break;
       }
     }
@@ -292,9 +302,32 @@ function ProofSection({
           </div>
         </div>
       )}
-      {error && <p role="alert" className="mt-3 rounded-lg border border-danger/40 bg-red-50 px-3 py-2 font-ui text-xs text-danger">{error}</p>}
+      {error && (
+        <div role="alert" className="mt-3 rounded-lg border border-danger/40 bg-red-50 px-3 py-2 font-ui text-xs text-danger">
+          <p>{error}</p>
+          {retryFiles.length > 0 && canUpload && (
+            <button
+              type="button"
+              onClick={() => void upload(retryFiles)}
+              disabled={busy}
+              className="mt-2 min-h-9 rounded-full bg-ink px-4 py-1.5 font-ui text-xs font-semibold text-white hover:bg-accent disabled:opacity-50"
+            >
+              Retry{retryFiles.length > 1 ? ` (${retryFiles.length} images)` : ""}
+            </button>
+          )}
+        </div>
+      )}
     </section>
   );
+}
+
+/** The browser couldn't reach the upload server at all (offline, blocked by a network filter / ad-blocker / VPN). */
+class NetworkError extends Error {}
+const NETWORK_MESSAGE =
+  "Couldn't reach the upload server — your connection dropped or this network is blocking it. Check your internet, or switch to mobile data / turn off any ad-blocker or VPN, then tap Retry.";
+/** Raw browser messages for a request that never got an answer (Chrome, Firefox, Safari, Node), as passed through by supabase-js. */
+function isNetworkError(msg: string): boolean {
+  return /failed to fetch|networkerror|load failed|fetch failed|network request failed|err_internet_disconnected/i.test(msg);
 }
 
 /** Thumbnails (click = full image). Remove buttons only where the rules allow. */
