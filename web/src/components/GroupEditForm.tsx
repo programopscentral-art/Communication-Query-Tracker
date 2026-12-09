@@ -7,6 +7,7 @@ import { DynamicSelect, type Opt } from "@/components/DynamicSelect";
 import { MessageField } from "@/components/MessageField";
 import { BatchMultiSelect } from "@/components/BatchMultiSelect";
 import { PublishAtInput } from "@/components/PublishAtInput";
+import { ChannelMultiSelect } from "@/components/ChannelMultiSelect";
 import type { GroupFormValues } from "@/lib/myPosts";
 
 type Options = Record<"team" | "updateType" | "category" | "priority" | "channel" | "contentType" | "audience" | "batches", Opt[]>;
@@ -60,12 +61,16 @@ export function GroupEditForm({
         <Field label="Update Type" varies={v.has("update_type")}><DynamicSelect name="update_type" kind="update_type" options={options.updateType} defaultValue={orig.update_type} /></Field>
         <Field label="Category" varies={v.has("category")}><DynamicSelect name="category" kind="category" options={options.category} defaultValue={orig.category} /></Field>
         <Field label="Priority" varies={v.has("priority")}><DynamicSelect name="priority" kind="priority" options={options.priority} defaultValue={orig.priority} /></Field>
-        <Field label="Channel" varies={v.has("channel")}><DynamicSelect name="channel" kind="channel" options={options.channel} defaultValue={orig.channel} /></Field>
         <Field label="Content Type" varies={v.has("content_type")}><DynamicSelect name="content_type" kind="content_type" options={options.contentType} defaultValue={orig.content_type} /></Field>
         <Field label="Target Audience" varies={v.has("target_audience")}><DynamicSelect name="target_audience" kind="target_audience" options={options.audience} defaultValue={orig.target_audience} /></Field>
         <Field label="Publish At (IST)" varies={v.has("publish_at")}>
           <PublishAtInput defaultValue={orig.publish_at} />
         </Field>
+        <div className="sm:col-span-2">
+          <Field label="Channels" varies={v.has("channels")}>
+            <ChannelMultiSelect options={options.channel} defaultValue={orig.channels} />
+          </Field>
+        </div>
         <div className="sm:col-span-2">
           <Field label="Batches (optional)" varies={v.has("batches")}>
             <BatchMultiSelect options={options.batches} defaultValue={orig.batches} />

@@ -21,6 +21,8 @@ export type Changes = {
   batch?: { change?: string; from?: string; to?: string; name?: string; posts?: number; events?: number };
   // 0062: My posts → Edit all / Delete (one entry per group action)
   post_group?: PostGroupChange;
+  // 0065 (PB-05): a channel ticked / unticked on a multi-channel post
+  channel_tick?: { channel?: string; done?: boolean; done_count?: number; total?: number };
 };
 
 export type PostGroupChange = {
@@ -45,7 +47,7 @@ const GROUP_FIELD_LABEL: Record<string, string> = {
   team: "team", update_type: "update type", category: "category", priority: "priority",
   channel: "channel", content_type: "content type", target_audience: "audience",
   message_content: "message", poster_drive_link: "poster", publish_at: "publish time",
-  special_instructions: "instructions", batches: "batches",
+  special_instructions: "instructions", batches: "batches", channels: "channels",
 };
 
 function groupFields(g: PostGroupChange): string {
@@ -137,6 +139,11 @@ export function describeChange(changes: Changes | null): string[] {
     const p = changes.proof;
     if (p.change === "uploaded") return [`📷 Proof uploaded (${p.count ?? 1} image${p.count === 1 ? "" : "s"})`];
     if (p.change === "removed") return [`🗑️ Proof image removed${p.by_admin ? " by an admin" : ""}`];
+  }
+  if (changes.channel_tick) {
+    const c = changes.channel_tick;
+    const n = c.total ? ` (${c.done_count ?? 0} of ${c.total})` : "";
+    return [c.done ? `☑️ Ticked ${c.channel ?? "a channel"} as done${n}` : `⬜ Unticked ${c.channel ?? "a channel"}${n}`];
   }
   if (changes.university) {
     const u = changes.university;

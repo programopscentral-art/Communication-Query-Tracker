@@ -30,11 +30,11 @@ export default async function EditPostGroup({ params, searchParams }: { params: 
   const { data: rows } = UUID.test(group)
     ? await supabase
         .from("tasks")
-        .select(`id, execution_status, publish_at, batches, ${GROUP_TEXT_FIELDS.join(", ")}, universities(name)`)
+        .select(`id, execution_status, publish_at, batches, channels, ${GROUP_TEXT_FIELDS.join(", ")}, universities(name)`)
         .eq("post_group_id", group)
     : { data: [] };
   const posts = (rows ?? []) as unknown as (Record<GroupTextField, string | null> & {
-    id: string; execution_status: string; publish_at: string | null; batches: string[] | null; universities: { name: string } | null;
+    id: string; execution_status: string; publish_at: string | null; batches: string[] | null; channels: string[] | null; universities: { name: string } | null;
   })[];
   // PB-02 (0063): only pending posts more than 30 minutes before publishing can be edited.
   const now = Date.now();
@@ -81,6 +81,10 @@ export default async function EditPostGroup({ params, searchParams }: { params: 
   const bat = commonValue(pending.map((p) => p.batches ?? []), (b) => JSON.stringify([...b].sort()));
   orig.batches = bat.value && bat.value.length ? bat.value : null;
   if (bat.varies) varies.push("batches");
+  // PB-05: channels are compared as a set (order doesn't matter)
+  const chs = commonValue(pending.map((p) => p.channels ?? []), (b) => JSON.stringify([...b].sort()));
+  orig.channels = chs.value && chs.value.length ? chs.value : null;
+  if (chs.varies) varies.push("channels");
   const publishIso = pending.find((p) => utcToIstLocalInput(p.publish_at) === orig.publish_at)?.publish_at ?? null;
 
   const allBatches = [...new Set(pending.flatMap((p) => p.batches ?? []))];

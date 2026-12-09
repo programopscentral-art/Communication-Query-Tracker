@@ -14,6 +14,8 @@ import { formatBatches } from "@/lib/batches";
 import { MessageActions } from "@/components/MessageActions";
 import { posterFileName } from "@/lib/poster";
 import { lockReason } from "@/lib/postLock";
+import { postChannels, formatChannels, hasChecklist, firstMissingChannel } from "@/lib/channels";
+import { ChannelChecklist, type ChannelTick } from "@/components/ChannelChecklist";
 
 const STATUS_OPTIONS = ["pending", "in_progress", "published", "blocked", "restricted"];
 /** University staff pick one final status; once it's no longer pending it's locked (DB-enforced, migration 0034). */
@@ -44,7 +46,13 @@ export default async function TaskDetail({ params }: { params: Promise<{ code: s
   const editedAt = (task.content_edited_at as string | null) ?? null;
   const editorId = (task.content_edited_by as string | null) ?? null;
   const nameOf = new Map<string, string>();
-  const ids = [creatorId, editorId].filter((x): x is string => !!x);
+  // PB-05 (0065): multi-channel posts get a checklist; who ticked is shown to admins only.
+  const channels = postChannels(task.channels as string[] | null, task.channel as string | null);
+  const checklist = hasChecklist(task.channels as string[] | null, task.channel_checklist as boolean | null);
+  const { data: tickRows } = checklist
+    ? await supabase.from("post_channel_ticks").select("channel, ticked_by, ticked_at").eq("task_id", id)
+    : { data: [] };
+  const ids = [creatorId, editorId, ...(tickRows ?? []).map((t) => t.ticked_by as string | null)].filter((x): x is string => !!x);
   if (ids.length && hasAdminAccess(access)) {
     const { data: us } = await supabase.from("app_users").select("id, full_name, email").in("id", ids);
     for (const u of us ?? []) nameOf.set(u.id as string, (u.full_name as string | null) || (u.email as string | null) || "Unknown");
@@ -70,6 +78,16 @@ export default async function TaskDetail({ params }: { params: Promise<{ code: s
   const paths = (proofRows ?? []).map((r) => r.storage_path as string);
   const { data: signed } = paths.length ? await supabase.storage.from(PROOF_BUCKET).createSignedUrls(paths, 600) : { data: [] };
   const urlByPath = new Map((signed ?? []).map((x) => [x.path, x.signedUrl]));
+  const ticks: ChannelTick[] = (tickRows ?? []).map((t) => ({
+    channel: t.channel as string,
+    at: (t.ticked_at as string | null) ?? null,
+    by: hasAdminAccess(access) && t.ticked_by ? nameOf.get(t.ticked_by as string) ?? null : null,
+  }));
+  const missingChannel = firstMissingChannel(task.channels as string[] | null, task.channel_checklist as boolean | null, ticks.map((t) => t.channel));
+  const postOpen = task.execution_status === "pending" || task.execution_status === "in_progress";
+  const canTick = canRespond && postOpen;
+  const tickNote = !canRespond ? null : !postOpen ? "Status is saved, so the channels are locked." : null;
+
   const proofs: ProofItem[] = (proofRows ?? []).map((r) => ({
     id: r.id as string,
     url: urlByPath.get(r.storage_path as string) ?? null,
@@ -135,7 +153,7 @@ export default async function TaskDetail({ params }: { params: Promise<{ code: s
             <Field label="Team" value={task.team} />
             <Field label="Update Type" value={task.update_type} />
             <Field label="Category" value={task.category} />
-            <Field label="Channel" value={task.channel} />
+            <Field label={channels.length > 1 ? "Channels" : "Channel"} value={formatChannels(task.channels as string[] | null, task.channel as string | null)} />
             <Field label="Content Type" value={task.content_type} />
             <Field label="Target Audience" value={task.target_audience} />
             <Field label="Batches" value={formatBatches(task.batches as string[] | null)} />
@@ -168,6 +186,12 @@ export default async function TaskDetail({ params }: { params: Promise<{ code: s
         </div>
       </Reveal>
 
+      {checklist && (
+        <Reveal delay={0.04}>
+          <ChannelChecklist taskId={task.id} code={code} channels={channels} ticks={ticks} canTick={canTick} lockedNote={tickNote} />
+        </Reveal>
+      )}
+
       {!canRespond ? (
         <>
           <ReadOnlyNotice what="update this task" className="mt-6" />
@@ -192,6 +216,7 @@ export default async function TaskDetail({ params }: { params: Promise<{ code: s
             publishAt={(task.publish_at as string | null) ?? null}
             publishLabel={`${fmtIST(task.publish_at)} IST`}
             proofs={proofs}
+            missingChannel={missingChannel}
           />
         </Reveal>
       )}

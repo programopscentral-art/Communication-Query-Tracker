@@ -3,6 +3,7 @@
 import { useActionState, useEffect, useRef, useState, useTransition } from "react";
 import { updateTaskStatus, deleteProof, type StatusState } from "@/app/actions";
 import { compressImage, saveEnabled, MAX_PROOFS } from "@/lib/proof";
+import { tickToPublishMessage } from "@/lib/channels";
 
 export type ProofItem = { id: string; url: string | null; mine: boolean; uploadedAt: string };
 
@@ -19,6 +20,7 @@ type Props = {
   publishAt: string | null;
   publishLabel: string;    // "1 Dec, 4:00 pm IST"
   proofs: ProofItem[];
+  missingChannel?: string | null; // PB-05: first channel not ticked yet (multi-channel posts only)
 };
 
 const MAX_RAW_BYTES = 25 * 1024 * 1024; // before compression — anything bigger isn't a screenshot
@@ -48,7 +50,9 @@ export function StatusUpdateForm(p: Props) {
   const publishing = status === "published";
   const needProof = p.isStaff && publishing;
   const canUpload = publishing && (p.postPending || p.isFullAdmin) && proofs.length < MAX_PROOFS;
-  const canSave = saveEnabled({ isStaff: p.isStaff, locked: p.locked, status, uploading, timeReached, proofCount: proofs.length });
+  // PB-05 (0065): staff mark Published only once every channel is ticked (admins are exempt, as with proof).
+  const channelBlock = p.isStaff && publishing && !p.locked && p.missingChannel ? p.missingChannel : null;
+  const canSave = !channelBlock && saveEnabled({ isStaff: p.isStaff, locked: p.locked, status, uploading, timeReached, proofCount: proofs.length });
   const missingProof = needProof && !p.locked && timeReached && proofs.length === 0;
 
   return (
@@ -99,6 +103,7 @@ export function StatusUpdateForm(p: Props) {
           >
             {saving ? "Saving…" : "Save update"}
           </button>
+          {channelBlock && <span className="font-ui text-xs text-muted">{tickToPublishMessage(channelBlock)}</span>}
           {missingProof && <span className="font-ui text-xs text-muted">Add at least one screenshot to save</span>}
         </div>
       </fieldset>

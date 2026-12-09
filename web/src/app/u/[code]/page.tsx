@@ -25,6 +25,9 @@ type Task = {
   source_row: number | null;
   batches: string[] | null;
   content_edited_at: string | null; // 0063 "Edited"
+  channels: string[] | null;        // 0065 (PB-05)
+  channels_done: number;
+  channel_checklist: boolean;       // only + New posts after 0065
 };
 
 export default async function UniversityBoard({
@@ -50,7 +53,7 @@ export default async function UniversityBoard({
   const { gte, lt } = istWindow(view);
   let q = supabase
     .from("tasks")
-    .select("id, team, update_type, category, priority, channel, content_type, publish_at, execution_status, source_gid, source_row, batches, content_edited_at")
+    .select("id, team, update_type, category, priority, channel, content_type, publish_at, execution_status, source_gid, source_row, batches, content_edited_at, channels, channels_done, channel_checklist")
     .eq("university_id", uni.id)
     .order("publish_at", { ascending: view !== "yesterday", nullsFirst: false });
   if (gte) q = q.gte("publish_at", gte);
@@ -144,6 +147,11 @@ export default async function UniversityBoard({
                     </div>
                     <div className="ml-3 shrink-0 text-right">
                       <StatusBadge status={t.execution_status} />
+                      {t.channel_checklist && (t.channels?.length ?? 0) > 1 && (
+                        <p className="mt-1 font-ui text-[11px] font-medium text-muted" title={`${t.channels_done} of ${t.channels!.length} channels done`}>
+                          {t.channels_done}/{t.channels!.length} channels
+                        </p>
+                      )}
                       <p className="mt-1 font-ui text-xs text-muted">{fmtIST(t.publish_at)}</p>
                     </div>
                   </Link>

@@ -9,7 +9,7 @@ const PER = 25;
 const STATUSES = ["pending", "in_progress", "published", "blocked", "restricted"];
 const PRIORITIES = ["critical", "high", "normal"];
 
-type SP = { uni?: string; status?: string; priority?: string; q?: string; proof?: string; page?: string };
+type SP = { uni?: string; status?: string; priority?: string; q?: string; proof?: string; channel?: string; page?: string };
 // Proof of publishing (0055) filter.
 const PROOF_FILTERS: Record<string, string> = { with: "With proof", without: "Without proof", published_without: "Published without proof" };
 
@@ -23,13 +23,16 @@ export default async function AdminTasks({ searchParams }: { searchParams: Promi
     .select("id, name, code")
     .order("name");
   const uniByCode = new Map((unis ?? []).map((u) => [u.code, u.id as string]));
+  // PB-05 (0065): channel filter — a post matches when the channel is any of its channels.
+  const { data: chRows } = await supabase.from("ref_channel").select("value").order("value");
+  const channelOptions = (chRows ?? []).map((r) => r.value as string);
 
   const page = Math.max(1, Number(sp.page ?? "1"));
   const from = (page - 1) * PER;
 
   let query = supabase
     .from("tasks")
-    .select("id, university_id, priority, channel, content_type, team, update_type, publish_at, execution_status, message_content, proof_count, universities(name, code)", { count: "exact" })
+    .select("id, university_id, priority, channel, content_type, team, update_type, publish_at, execution_status, message_content, proof_count, channels, channels_done, channel_checklist, universities(name, code)", { count: "exact" })
     .order("publish_at", { ascending: false, nullsFirst: false })
     .range(from, from + PER - 1);
 
@@ -37,6 +40,7 @@ export default async function AdminTasks({ searchParams }: { searchParams: Promi
   if (sp.status) query = query.eq("execution_status", sp.status);
   if (sp.priority) query = query.eq("priority", sp.priority);
   if (sp.q) query = query.ilike("message_content", `%${sp.q}%`);
+  if (sp.channel) query = query.contains("channels", [sp.channel]);
   if (sp.proof === "with") query = query.gt("proof_count", 0);
   if (sp.proof === "without") query = query.eq("proof_count", 0);
   if (sp.proof === "published_without") query = query.eq("execution_status", "published").eq("proof_count", 0);
@@ -87,6 +91,14 @@ export default async function AdminTasks({ searchParams }: { searchParams: Promi
               {PRIORITIES.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
           </Field>
+          <Field label="Channel">
+            <select name="channel" defaultValue={sp.channel ?? ""} className="filter-input">
+              <option value="">All</option>
+              {(sp.channel && !channelOptions.includes(sp.channel) ? [...channelOptions, sp.channel] : channelOptions).map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+          </Field>
           <Field label="Proof">
             <select name="proof" defaultValue={sp.proof ?? ""} className="filter-input">
               <option value="">All</option>
@@ -126,6 +138,11 @@ export default async function AdminTasks({ searchParams }: { searchParams: Promi
                       <td className="px-6 py-3 font-medium text-ink">{u?.name ?? "—"}</td>
                       <td className="px-4 py-3 text-muted">
                         {[t.channel, t.content_type].filter(Boolean).join(" · ") || "—"}
+                        {t.channel_checklist && (t.channels?.length ?? 0) > 1 && (
+                          <span className="ml-2 whitespace-nowrap font-ui text-[11px] font-medium" title={`${t.channels_done} of ${t.channels.length} channels done`}>
+                            {t.channels_done}/{t.channels.length} done
+                          </span>
+                        )}
                       </td>
                       <td className="px-4 py-3"><PriorityBadge priority={t.priority} /></td>
                       <td className="px-4 py-3 text-muted">{fmtIST(t.publish_at)}</td>

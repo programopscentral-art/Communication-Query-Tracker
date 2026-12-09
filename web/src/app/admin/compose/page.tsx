@@ -6,6 +6,7 @@ import { Reveal } from "@/components/ui/Reveal";
 import { DynamicSelect, type Opt } from "@/components/DynamicSelect";
 import { UniversityMultiSelect } from "@/components/UniversityMultiSelect";
 import { BatchMultiSelect } from "@/components/BatchMultiSelect";
+import { ChannelMultiSelect } from "@/components/ChannelMultiSelect";
 import { MessageField } from "@/components/MessageField";
 
 async function refOpts(supabase: Awaited<ReturnType<typeof createClient>>, table: string): Promise<Opt[]> {
@@ -70,7 +71,9 @@ export default async function Compose() {
                 <BatchMultiSelect options={batches} />
               </Field>
             </div>
-            <Field label="Channel"><DynamicSelect name="channel" kind="channel" options={channel} /></Field>
+            <div className="sm:col-span-2">
+              <Field label="Channels (tick every channel this post goes out on)"><ChannelMultiSelect options={channel} /></Field>
+            </div>
             <Field label="Content Type"><DynamicSelect name="content_type" kind="content_type" options={contentType} /></Field>
             <Field label="Target Audience"><DynamicSelect name="target_audience" kind="target_audience" options={audience} /></Field>
           </div>

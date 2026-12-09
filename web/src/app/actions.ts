@@ -10,6 +10,7 @@ import { runSheetSync, describeSync, recordSyncStatus } from "@/lib/sheetSync";
 import { toE164, utcToIstLocalInput } from "@/lib/format";
 import { batchesFromForm, sameBatches } from "@/lib/batches";
 import { lockReason, isLockError, isTooSoon } from "@/lib/postLock";
+import { channelsFromForm, sameChannels, firstMissingChannel, tickToPublishMessage, CHANNEL_JOIN } from "@/lib/channels";
 
 const s = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 
@@ -63,6 +64,11 @@ export async function updateTaskStatus(_prev: StatusState, formData: FormData): 
     }
     const { count } = await supabase.from("post_proofs").select("id", { count: "exact", head: true }).eq("task_id", id);
     if (!count) return { error: "Upload at least one proof image before marking it Published.", at: Date.now() };
+    // PB-05 (0065): a checklist post (+ New after 0065, several channels) needs every channel ticked.
+    const { data: ch } = await supabase.from("tasks").select("channels, channel_checklist").eq("id", id).maybeSingle();
+    const { data: ticks } = await supabase.from("post_channel_ticks").select("channel").eq("task_id", id);
+    const missing = firstMissingChannel(ch?.channels as string[] | null, ch?.channel_checklist as boolean | null, (ticks ?? []).map((k) => k.channel as string));
+    if (missing) return { error: tickToPublishMessage(missing), at: Date.now() };
   }
 
   const patch: Record<string, unknown> = { execution_status: status, issue_blocker: issue, updated_by: user.id };
@@ -103,7 +109,7 @@ export async function deleteProof(_prev: StatusState, formData: FormData): Promi
 // on 2026-12-01 (migration 0052 revokes the database function too).
 
 const EDIT_TEXT_FIELDS = [
-  "university_id", "team", "update_type", "category", "priority", "channel", "content_type",
+  "university_id", "team", "update_type", "category", "priority", "content_type",
   "target_audience", "message_content", "poster_drive_link", "special_instructions",
 ] as const;
 const sameText = (a: unknown, b: unknown) =>
@@ -122,7 +128,7 @@ export async function updateTaskFull(formData: FormData) {
 
   const { data: cur } = await supabase
     .from("tasks")
-    .select(`execution_status, publish_at, batches, ${EDIT_TEXT_FIELDS.join(", ")}`)
+    .select(`execution_status, publish_at, batches, channels, ${EDIT_TEXT_FIELDS.join(", ")}`)
     .eq("id", id)
     .maybeSingle();
   if (!cur) redirect(`/u/${code}`);
@@ -135,7 +141,6 @@ export async function updateTaskFull(formData: FormData) {
     update_type: s(formData, "update_type") || null,
     category: s(formData, "category") || null,
     priority: s(formData, "priority") || "Normal",
-    channel: s(formData, "channel") || null,
     content_type: s(formData, "content_type") || null,
     target_audience: s(formData, "target_audience") || null,
     message_content: s(formData, "message_content") || null,
@@ -150,6 +155,9 @@ export async function updateTaskFull(formData: FormData) {
   if (publishInput !== utcToIstLocalInput(current.publish_at as string | null)) patch.publish_at = istLocalToUTC(publishInput || null);
   const batches = batchesFromForm(formData.getAll("batches"));
   if (!sameBatches(batches, current.batches as string[] | null)) patch.batches = batches;
+  // PB-05 (0065): channels are a list; the database keeps the channel text in step.
+  const channels = channelsFromForm(formData.getAll("channels"));
+  if (!sameChannels(channels, current.channels as string[] | null)) patch.channels = channels;
   // 0064: a NEW publish time must be at least 30 minutes away (the database refuses it too).
   const soon = `/u/${code}/task/${id}/edit?error=publish_soon`;
   if (patch.publish_at && isTooSoon(patch.publish_at as string)) redirect(soon);
@@ -678,7 +686,9 @@ export async function createTaskEntry(formData: FormData) {
   }
 
   const publish_at = istLocalToUTC(s(formData, "publish_at") || null);
-  const channel = s(formData, "channel") || null;
+  // PB-05 (0065): several channels; the database keeps tasks.channel = these joined (used in the dedup key too).
+  const channels = channelsFromForm(formData.getAll("channels"));
+  const channel = channels ? channels.join(CHANNEL_JOIN) : null;
   const content_type = s(formData, "content_type") || null;
   const message = s(formData, "message_content") || null;
 
@@ -694,6 +704,10 @@ export async function createTaskEntry(formData: FormData) {
     category: s(formData, "category") || null,
     priority: s(formData, "priority") || "Normal",
     channel,
+    channels,
+    // Channel checklist (0065): only + New posts with 2+ channels. The database re-checks this on insert
+    // (full admin, app-authored, 2+ channels) and never lets it change afterwards.
+    channel_checklist: (channels?.length ?? 0) >= 2,
     content_type,
     target_audience: s(formData, "target_audience") || null,
     message_content: message,
@@ -731,3 +745,23 @@ export async function createTaskEntry(formData: FormData) {
 }
 
 // Switching the data source moved to app/data-source-actions.ts (allow-list, 0048).
+
+// ── Channel checklist (PB-05, 0065) ──────────────────────────────────────────
+export type TickResult = { error?: string; done?: boolean; at?: string | null; doneCount?: number; total?: number };
+
+/** Tick / untick one of a post's channels. Saved at once; the database decides who may (this university's
+ *  staff or a full admin, only while the post is pending / in progress) and records it in History. */
+export async function tickChannel(taskId: string, code: string, channel: string, done: boolean): Promise<TickResult> {
+  await requireAppUser();
+  if (!/^[0-9a-f-]{36}$/i.test(taskId) || !channel) return { error: "Unknown post or channel." };
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("set_channel_tick", { p_task: taskId, p_channel: channel, p_done: done });
+  if (error) {
+    if (error.code === "42501" || error.code === "22023" || error.code === "P0002") return { error: error.message };
+    return { error: "Couldn't save the tick. Check your connection and try again." };
+  }
+  const r = data as { done: boolean; at: string | null; done_count: number; total: number };
+  revalidatePath(`/u/${code}/task/${taskId}`);
+  revalidatePath(`/u/${code}`);
+  return { done: r.done, at: r.at, doneCount: r.done_count, total: r.total };
+}

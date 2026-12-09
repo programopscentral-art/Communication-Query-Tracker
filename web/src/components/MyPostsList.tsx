@@ -21,7 +21,7 @@ export type MyPostsGroupView = {
   published: number;
   blocked: number;
   pending: number;
-  posts: { id: string; status: string; uniName: string; uniCode: string | null; proofCount: number; publishAt: string | null }[];
+  posts: { id: string; status: string; uniName: string; uniCode: string | null; proofCount: number; publishAt: string | null; channelsTotal: number; channelsDone: number }[];
 };
 
 type Post = MyPostsGroupView["posts"][number];
@@ -201,11 +201,14 @@ export function MyPostsList({ groups, canManage = false, everyone = false, tabLa
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {g.posts.map((p) => {
-                    const label = STATUS_LABEL[p.status] ?? p.status;
+                    // PB-05: multi-channel posts show "Name · Pending · 1/2" (channels done / total).
+                    const multi = p.channelsTotal > 1;
+                    const label = (STATUS_LABEL[p.status] ?? p.status) + (multi ? `, ${p.channelsDone} of ${p.channelsTotal} channels done` : "");
                     const cls = `inline-flex items-center rounded-full px-2.5 py-1 font-ui text-xs font-medium ${STATUS_STYLES[p.status] ?? "bg-gray-100 text-gray-700"}`;
                     const body = (
                       <>
                         {p.uniName}
+                        {multi && <span aria-hidden>&nbsp;· {STATUS_LABEL[p.status] ?? p.status} · {p.channelsDone}/{p.channelsTotal}</span>}
                         <span className="sr-only"> — {label}</span>
                       </>
                     );

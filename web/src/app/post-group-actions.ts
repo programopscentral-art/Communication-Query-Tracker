@@ -9,6 +9,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { requireAdmin, isFullAdmin, READ_ONLY_MESSAGE } from "@/lib/auth";
 import { batchesFromForm } from "@/lib/batches";
+import { channelsFromForm } from "@/lib/channels";
 import { GROUP_TEXT_FIELDS, buildGroupPatch, tabFor, type GroupFormValues } from "@/lib/myPosts";
 import { isTooSoon, PUBLISH_TOO_SOON } from "@/lib/postLock";
 
@@ -27,6 +28,7 @@ function formValues(fd: FormData): GroupFormValues {
   const v = Object.fromEntries(GROUP_TEXT_FIELDS.map((f) => [f, String(fd.get(f) ?? "")])) as unknown as GroupFormValues;
   v.publish_at = String(fd.get("publish_at") ?? "");
   v.batches = batchesFromForm(fd.getAll("batches"));
+  v.channels = channelsFromForm(fd.getAll("channels"));
   return v;
 }
 

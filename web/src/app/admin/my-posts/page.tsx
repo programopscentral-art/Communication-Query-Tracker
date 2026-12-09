@@ -44,7 +44,7 @@ export default async function MyPosts({ searchParams }: { searchParams: Promise<
   for (let from = 0; ; from += PAGE) {
     let query = supabase
       .from("tasks")
-      .select("id, post_group_id, created_source_by, created_at, publish_at, channel, content_type, batches, execution_status, proof_count, content_edited_at, universities(name, code)")
+      .select("id, post_group_id, created_source_by, created_at, publish_at, channel, content_type, batches, execution_status, proof_count, content_edited_at, channels, channels_done, channel_checklist, universities(name, code)")
       .not("created_source_by", "is", null)
       .order("id")
       .range(from, from + PAGE - 1);
@@ -67,6 +67,9 @@ export default async function MyPosts({ searchParams }: { searchParams: Promise<
         execution_status: r.execution_status as string,
         proof_count: (r.proof_count as number | null) ?? 0,
         content_edited_at: (r.content_edited_at as string | null) ?? null,
+        channels: (r.channels as string[] | null) ?? null,
+        channels_done: (r.channels_done as number | null) ?? 0,
+        channel_checklist: !!r.channel_checklist,
         university: (r.universities as unknown as { name: string; code: string } | null) ?? null,
       });
     }
@@ -113,7 +116,7 @@ export default async function MyPosts({ searchParams }: { searchParams: Promise<
     published: g.published,
     blocked: g.blocked,
     pending: g.pending,
-    posts: g.posts.map((p) => ({ id: p.id, status: p.status, proofCount: p.proofCount, publishAt: p.publishAt, uniName: p.university?.name ?? "—", uniCode: p.university?.code ?? null })),
+    posts: g.posts.map((p) => ({ id: p.id, status: p.status, proofCount: p.proofCount, publishAt: p.publishAt, channelsTotal: p.channelsTotal, channelsDone: p.channelsDone, uniName: p.university?.name ?? "—", uniCode: p.university?.code ?? null })),
   }));
 
   const href = (patch: Partial<SP>) => {

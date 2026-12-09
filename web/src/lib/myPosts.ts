@@ -37,6 +37,9 @@ export type PostRow = {
   execution_status: string;
   proof_count?: number;
   content_edited_at?: string | null; // 0063
+  channels?: string[] | null;         // 0065 (PB-05)
+  channels_done?: number;
+  channel_checklist?: boolean;
   university: { name: string; code: string } | null;
 };
 
@@ -51,7 +54,10 @@ export type PostGroup = {
   contentType: string | null;
   batches: string[] | null;
   editedAt: string | null; // latest "Edited" time of the group's posts (0063)
-  posts: { id: string; status: string; proofCount: number; publishAt: string | null; university: { name: string; code: string } | null }[];
+  posts: {
+    id: string; status: string; proofCount: number; publishAt: string | null; university: { name: string; code: string } | null;
+    channelsTotal: number; channelsDone: number; // PB-05: total 0 = no checklist (older posts, one channel)
+  }[];
   published: number;
   blocked: number; // blocked + restricted
   pending: number; // pending + in progress
@@ -83,7 +89,10 @@ export function groupPosts(rows: PostRow[]): PostGroup[] {
       };
       m.set(key, g);
     }
-    g.posts.push({ id: r.id, status: r.execution_status, proofCount: r.proof_count ?? 0, publishAt: r.publish_at, university: r.university });
+    g.posts.push({
+      id: r.id, status: r.execution_status, proofCount: r.proof_count ?? 0, publishAt: r.publish_at, university: r.university,
+      channelsTotal: r.channel_checklist ? r.channels?.length ?? 0 : 0, channelsDone: r.channels_done ?? 0,
+    });
     if (r.content_edited_at && (!g.editedAt || Date.parse(r.content_edited_at) > Date.parse(g.editedAt))) g.editedAt = r.content_edited_at;
     g[statusBucket(r.execution_status)]++;
   }
@@ -119,16 +128,16 @@ export function describeBatches(b: readonly string[] | null | undefined, allBatc
 
 // ── Edit all (0062) ─────────────────────────────────────────────────────────────────────────────
 
-/** Text fields Edit all can change (tasks columns); plus publish_at (IST input) and batches. */
+/** Text fields Edit all can change (tasks columns); plus publish_at (IST input), batches and channels (PB-05). */
 export const GROUP_TEXT_FIELDS = [
-  "team", "update_type", "category", "priority", "channel", "content_type",
+  "team", "update_type", "category", "priority", "content_type",
   "target_audience", "message_content", "poster_drive_link", "special_instructions",
 ] as const;
 export type GroupTextField = (typeof GROUP_TEXT_FIELDS)[number];
 
 /** The form's values: text fields as typed, publish_at as the IST datetime-local value, batches as stored. */
-export type GroupFormValues = Record<GroupTextField, string> & { publish_at: string; batches: string[] | null };
-export type GroupPatch = Partial<Record<GroupTextField, string | null>> & { publish_at?: string | null; batches?: string[] | null };
+export type GroupFormValues = Record<GroupTextField, string> & { publish_at: string; batches: string[] | null; channels: string[] | null };
+export type GroupPatch = Partial<Record<GroupTextField, string | null>> & { publish_at?: string | null; batches?: string[] | null; channels?: string[] | null };
 
 /** IST wall-clock "YYYY-MM-DDTHH:MM" → UTC ISO (India = UTC+5:30, no DST). */
 export function istInputToUTC(v: string | null | undefined): string | null {
@@ -152,6 +161,7 @@ export function buildGroupPatch(orig: GroupFormValues, now: GroupFormValues): Gr
   }
   if (norm(orig.publish_at) !== norm(now.publish_at)) patch.publish_at = istInputToUTC(now.publish_at);
   if (!sameList(orig.batches, now.batches)) patch.batches = now.batches && now.batches.length ? now.batches : null;
+  if (!sameList(orig.channels, now.channels)) patch.channels = now.channels && now.channels.length ? now.channels : null;
   return patch;
 }
 

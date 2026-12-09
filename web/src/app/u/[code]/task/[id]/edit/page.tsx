@@ -10,6 +10,8 @@ import { MessageField } from "@/components/MessageField";
 import { BatchMultiSelect } from "@/components/BatchMultiSelect";
 import { lockReason, PUBLISH_TOO_SOON } from "@/lib/postLock";
 import { PublishAtInput } from "@/components/PublishAtInput";
+import { ChannelMultiSelect } from "@/components/ChannelMultiSelect";
+import { postChannels } from "@/lib/channels";
 
 async function refOpts(supabase: Awaited<ReturnType<typeof createClient>>, table: string, keep: string[] = []): Promise<Opt[]> {
   // Hidden batches (Admin → Lists, 0054) are left out — except ones this post already has.
@@ -84,7 +86,11 @@ export default async function EditTask({ params, searchParams }: {
             <Field label="Update Type"><DynamicSelect name="update_type" kind="update_type" options={updateType} defaultValue={task.update_type ?? ""} /></Field>
             <Field label="Category"><DynamicSelect name="category" kind="category" options={category} defaultValue={task.category ?? ""} /></Field>
             <Field label="Priority"><DynamicSelect name="priority" kind="priority" options={priority} defaultValue={task.priority ?? "Normal"} /></Field>
-            <Field label="Channel"><DynamicSelect name="channel" kind="channel" options={channel} defaultValue={task.channel ?? ""} /></Field>
+            <div className="sm:col-span-2">
+              <Field label="Channels">
+                <ChannelMultiSelect options={channel} defaultValue={postChannels(task.channels as string[] | null, task.channel as string | null)} />
+              </Field>
+            </div>
             <Field label="Content Type"><DynamicSelect name="content_type" kind="content_type" options={contentType} defaultValue={task.content_type ?? ""} /></Field>
             <Field label="Target Audience"><DynamicSelect name="target_audience" kind="target_audience" options={audience} defaultValue={task.target_audience ?? ""} /></Field>
             <div className="sm:col-span-2">
