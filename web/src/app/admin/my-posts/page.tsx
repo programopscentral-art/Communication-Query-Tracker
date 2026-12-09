@@ -14,13 +14,14 @@ const SHOW = 100; // groups shown at once; search narrows the rest
 
 type SP = { tab?: string; who?: string; q?: string; edited?: string };
 
-/** "?edited=N-M-K-U" (set by Edit all, 0062) → "Updated N of M; K already done; U already had these values." */
+/** "?edited=N-M-K-U[-L]" (set by Edit all, 0062 / 0063) → "Updated N of M; K already done; L locked (…); U already had these values." */
 function editedNotice(v: string | undefined): string | null {
-  const m = (v ?? "").match(/^(\d+)-(\d+)-(\d+)-(\d+)$/);
+  const m = (v ?? "").match(/^(\d+)-(\d+)-(\d+)-(\d+)(?:-(\d+))?$/);
   if (!m) return null;
-  const [n, total, done, same] = m.slice(1).map(Number);
+  const [n, total, done, same, locked] = m.slice(1).map((x) => Number(x ?? 0));
   const parts = [`Updated ${n} of ${total}`];
   if (done) parts.push(`${done} already done`);
+  if (locked) parts.push(`${locked} locked (less than 30 minutes to publish)`);
   if (same) parts.push(`${same} already had these values`);
   return `${parts.join("; ")}.`;
 }
@@ -43,7 +44,7 @@ export default async function MyPosts({ searchParams }: { searchParams: Promise<
   for (let from = 0; ; from += PAGE) {
     let query = supabase
       .from("tasks")
-      .select("id, post_group_id, created_source_by, created_at, publish_at, channel, content_type, batches, execution_status, proof_count, universities(name, code)")
+      .select("id, post_group_id, created_source_by, created_at, publish_at, channel, content_type, batches, execution_status, proof_count, content_edited_at, universities(name, code)")
       .not("created_source_by", "is", null)
       .order("id")
       .range(from, from + PAGE - 1);
@@ -65,6 +66,7 @@ export default async function MyPosts({ searchParams }: { searchParams: Promise<
         batches: (r.batches as string[] | null) ?? null,
         execution_status: r.execution_status as string,
         proof_count: (r.proof_count as number | null) ?? 0,
+        content_edited_at: (r.content_edited_at as string | null) ?? null,
         university: (r.universities as unknown as { name: string; code: string } | null) ?? null,
       });
     }
@@ -106,11 +108,12 @@ export default async function MyPosts({ searchParams }: { searchParams: Promise<
     batches: describeBatches(g.batches, allBatches),
     publishLabel: g.publishAt ? fmtIST(g.publishAt) : "not set",
     createdLabel: fmtIST(g.createdAt),
+    editedLabel: g.editedAt ? fmtIST(g.editedAt) : null,
     creatorName: everyone ? names.get(g.creatorId) ?? "Unknown" : null,
     published: g.published,
     blocked: g.blocked,
     pending: g.pending,
-    posts: g.posts.map((p) => ({ id: p.id, status: p.status, proofCount: p.proofCount, uniName: p.university?.name ?? "—", uniCode: p.university?.code ?? null })),
+    posts: g.posts.map((p) => ({ id: p.id, status: p.status, proofCount: p.proofCount, publishAt: p.publishAt, uniName: p.university?.name ?? "—", uniCode: p.university?.code ?? null })),
   }));
 
   const href = (patch: Partial<SP>) => {
@@ -216,7 +219,7 @@ export default async function MyPosts({ searchParams }: { searchParams: Promise<
               </p>
             ) : (
               <>
-                <MyPostsList groups={shown} canManage={full} everyone={everyone} />
+                <MyPostsList groups={shown} canManage={full} everyone={everyone} tabLabel={MY_POSTS_TABS.find((t) => t.key === tab)!.label} nowMs={Date.now()} />
                 {total > SHOW && (
                   <p className="mt-4 text-center font-ui text-xs text-muted">
                     Showing the first {SHOW} of {total.toLocaleString("en-IN")} posts. Search to find the others.

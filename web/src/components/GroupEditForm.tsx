@@ -20,7 +20,7 @@ export function GroupEditForm({
   orig: GroupFormValues;
   publishIso: string | null;
   varies: string[];
-  summary: { message: string; total: number; pending: number; done: number; doneNames: string[] };
+  summary: { message: string; total: number; pending: number; done: number; doneNames: string[]; locked: number; lockedNames: string[] };
   options: Options;
 }) {
   const [state, action, pending] = useActionState<GroupEditState, FormData>(editPostGroup, {});
@@ -42,9 +42,10 @@ export function GroupEditForm({
       <div className="rounded-xl border border-line bg-canvas p-4 text-sm">
         <p className="font-ui font-semibold text-ink">{summary.message}</p>
         <p className="mt-1 text-muted">
-          Changes apply to the <strong className="text-ink">{summary.pending} pending</strong> of {summary.total}{" "}
+          Changes apply to the <strong className="text-ink">{summary.pending} pending</strong> (more than 30 minutes before publishing) of {summary.total}{" "}
           {summary.total === 1 ? "university" : "universities"}.
           {summary.done > 0 && <> {summary.done} already done won&apos;t change ({summary.doneNames.join(", ")}).</>}
+          {summary.locked > 0 && <> {summary.locked} locked (less than 30 minutes to publish) won&apos;t change ({summary.lockedNames.join(", ")}).</>}
         </p>
         <p className="mt-1 text-muted">Only the fields you change are saved; everything else stays as each university has it.</p>
       </div>

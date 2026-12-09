@@ -7,8 +7,9 @@ import { createClient } from "@/lib/supabase/server";
 import { requireAppUser, requireAdmin, requireWriteAdmin, isFullAdmin, READ_ONLY_MESSAGE } from "@/lib/auth";
 import { adminEmailProblem } from "@/lib/adminEmail";
 import { runSheetSync, describeSync, recordSyncStatus } from "@/lib/sheetSync";
-import { toE164 } from "@/lib/format";
-import { batchesFromForm } from "@/lib/batches";
+import { toE164, utcToIstLocalInput } from "@/lib/format";
+import { batchesFromForm, sameBatches } from "@/lib/batches";
+import { lockReason, isLockError } from "@/lib/postLock";
 
 const s = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 
@@ -101,15 +102,34 @@ export async function deleteProof(_prev: StatusState, formData: FormData): Promi
 // The post "Send reminder now" (sendReminderNow → enqueue_manual_reminder) was removed
 // on 2026-12-01 (migration 0052 revokes the database function too).
 
+const EDIT_TEXT_FIELDS = [
+  "university_id", "team", "update_type", "category", "priority", "channel", "content_type",
+  "target_audience", "message_content", "poster_drive_link", "special_instructions",
+] as const;
+const sameText = (a: unknown, b: unknown) =>
+  String(a ?? "").replace(/\r\n/g, "\n").trim() === String(b ?? "").replace(/\r\n/g, "\n").trim();
+
 /** Admin-only full content edit of a task. Keeps source_key stable so a later
- *  sheet sync won't re-insert the row as a duplicate. */
+ *  sheet sync won't re-insert the row as a duplicate. Saves only the fields that changed, so
+ *  "Edited" (0063) and History reflect real changes. Locked posts (PB-02: not pending, or less
+ *  than 30 minutes to publish) are refused here and by the database; the post page then says why. */
 export async function updateTaskFull(formData: FormData) {
   await requireWriteAdmin();
   const supabase = await createClient();
   const id = s(formData, "task_id");
   const code = s(formData, "code");
+  const postPage = `/u/${code}/task/${id}`;
 
-  const patch = {
+  const { data: cur } = await supabase
+    .from("tasks")
+    .select(`execution_status, publish_at, batches, ${EDIT_TEXT_FIELDS.join(", ")}`)
+    .eq("id", id)
+    .maybeSingle();
+  if (!cur) redirect(`/u/${code}`);
+  const current = cur as unknown as Record<string, unknown>;
+  if (lockReason(current.execution_status as string, current.publish_at as string | null)) redirect(postPage);
+
+  const form = {
     university_id: s(formData, "university_id") || undefined,
     team: s(formData, "team") || null,
     update_type: s(formData, "update_type") || null,
@@ -120,20 +140,33 @@ export async function updateTaskFull(formData: FormData) {
     target_audience: s(formData, "target_audience") || null,
     message_content: s(formData, "message_content") || null,
     poster_drive_link: s(formData, "poster_drive_link") || null,
-    publish_at: istLocalToUTC(s(formData, "publish_at") || null),
     special_instructions: s(formData, "special_instructions") || null,
-    batches: batchesFromForm(formData.getAll("batches")),
   };
-  const { error } = await supabase.from("tasks").update(patch).eq("id", id);
-  if (error) throw new Error(error.message);
+  const patch: Record<string, unknown> = {};
+  for (const f of EDIT_TEXT_FIELDS) {
+    if (form[f] !== undefined && !sameText(form[f], current[f])) patch[f] = form[f];
+  }
+  const publishInput = s(formData, "publish_at");
+  if (publishInput !== utcToIstLocalInput(current.publish_at as string | null)) patch.publish_at = istLocalToUTC(publishInput || null);
+  const batches = batchesFromForm(formData.getAll("batches"));
+  if (!sameBatches(batches, current.batches as string[] | null)) patch.batches = batches;
 
-  revalidatePath(`/u/${code}/task/${id}`);
+  if (Object.keys(patch).length) {
+    const { error } = await supabase.from("tasks").update(patch).eq("id", id);
+    if (error) {
+      if (isLockError(error)) redirect(postPage); // locked in the meantime — the post page says why
+      throw new Error(error.message);
+    }
+  }
+
+  revalidatePath(postPage);
   revalidatePath(`/u/${code}`);
-  redirect(`/u/${code}/task/${id}`);
+  redirect(postPage);
 }
 
 /** Admin-only delete of a task (cascades its reminders; audited). A post with proof
- *  images can't be deleted (0055) — the message is returned instead of the error page. */
+ *  images can't be deleted (0055) — the message is returned instead of the error page.
+ *  Deleting is NOT time-locked (PB-02: only editing locks 30 minutes before publishing). */
 export async function deleteTask(formData: FormData): Promise<{ error?: string } | void> {
   await requireWriteAdmin();
   const supabase = await createClient();

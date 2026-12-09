@@ -13,6 +13,7 @@ import { PROOF_BUCKET } from "@/lib/proof";
 import { formatBatches } from "@/lib/batches";
 import { MessageActions } from "@/components/MessageActions";
 import { posterFileName } from "@/lib/poster";
+import { lockReason } from "@/lib/postLock";
 
 const STATUS_OPTIONS = ["pending", "in_progress", "published", "blocked", "restricted"];
 /** University staff pick one final status; once it's no longer pending it's locked (DB-enforced, migration 0034). */
@@ -39,11 +40,20 @@ export default async function TaskDetail({ params }: { params: Promise<{ code: s
   // "Created …" (0061): only posts with a known creator (+ New). Admins (full + read-only) also see who;
   // university staff see only when.
   const creatorId = (task.created_source_by as string | null) ?? null;
-  let creatorName: string | null = null;
-  if (creatorId && hasAdminAccess(access)) {
-    const { data: cu } = await supabase.from("app_users").select("full_name, email").eq("id", creatorId).maybeSingle();
-    creatorName = (cu?.full_name as string | null) || (cu?.email as string | null) || "Unknown";
+  // "Edited …" (0063): when the content was last edited — shown to everyone; admins also see who.
+  const editedAt = (task.content_edited_at as string | null) ?? null;
+  const editorId = (task.content_edited_by as string | null) ?? null;
+  const nameOf = new Map<string, string>();
+  const ids = [creatorId, editorId].filter((x): x is string => !!x);
+  if (ids.length && hasAdminAccess(access)) {
+    const { data: us } = await supabase.from("app_users").select("id, full_name, email").in("id", ids);
+    for (const u of us ?? []) nameOf.set(u.id as string, (u.full_name as string | null) || (u.email as string | null) || "Unknown");
   }
+  const creatorName = creatorId && hasAdminAccess(access) ? nameOf.get(creatorId) ?? "Unknown" : null;
+  const editorName = editedAt && hasAdminAccess(access) ? (editorId && nameOf.get(editorId)) || "Unknown" : null;
+
+  // PB-02 (0063): content Edit only while pending and more than 30 minutes before publishing (Delete any time).
+  const contentLock = lockReason(task.execution_status as string, (task.publish_at as string | null) ?? null);
 
   // Full admins may set any status at any time. University staff choose Published / Blocked /
   // Restricted once; after the status leaves "pending" it's locked for them.
@@ -77,13 +87,17 @@ export default async function TaskDetail({ params }: { params: Promise<{ code: s
             ← {uni?.name ?? "Board"}
           </Link>
           {canAdminEdit && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {contentLock ? (
+                <span className="font-ui text-sm text-muted">🔒 {contentLock}</span>
+              ) : (
               <Link
                 href={`/u/${code}/task/${id}/edit`}
                 className="rounded-full border border-line px-4 py-2 font-ui text-sm font-semibold text-ink transition-colors hover:border-accent hover:text-accent"
               >
                 Edit
               </Link>
+              )}
               <DeleteTaskButton taskId={task.id} code={code} />
             </div>
           )}
@@ -95,10 +109,21 @@ export default async function TaskDetail({ params }: { params: Promise<{ code: s
             <StatusBadge status={task.execution_status} />
             {/* Top right on wider screens; its own line under the badges on phones (hidden when empty). */}
             <span className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1 empty:hidden sm:ml-auto sm:basis-auto sm:justify-end">
-              {creatorId && (
+              {(creatorId || editedAt) && (
                 <span className="font-ui text-xs text-muted">
-                  Created {fmtIST(task.created_at as string)}
-                  {creatorName && <> by <span className="text-ink">{creatorName}</span></>}
+                  {creatorId && (
+                    <>
+                      Created {fmtIST(task.created_at as string)}
+                      {creatorName && <> by <span className="text-ink">{creatorName}</span></>}
+                    </>
+                  )}
+                  {creatorId && editedAt && " · "}
+                  {editedAt && (
+                    <>
+                      Edited {fmtIST(editedAt)}
+                      {editorName && <> by <span className="text-ink">{editorName}</span></>}
+                    </>
+                  )}
                 </span>
               )}
               <ViewInSheet gid={task.source_gid} row={task.source_row} />

@@ -8,6 +8,7 @@ import { Reveal } from "@/components/ui/Reveal";
 import { DynamicSelect, type Opt } from "@/components/DynamicSelect";
 import { MessageField } from "@/components/MessageField";
 import { BatchMultiSelect } from "@/components/BatchMultiSelect";
+import { lockReason } from "@/lib/postLock";
 
 async function refOpts(supabase: Awaited<ReturnType<typeof createClient>>, table: string, keep: string[] = []): Promise<Opt[]> {
   // Hidden batches (Admin → Lists, 0054) are left out — except ones this post already has.
@@ -39,6 +40,18 @@ export default async function EditTask({ params }: { params: Promise<{ code: str
       refOpts(supabase, "ref_batch", (current?.batches as string[] | null) ?? []),
     ]);
   if (!task) notFound();
+
+  // PB-02 (0063): locked posts can't be edited (the server action and the database refuse too).
+  const locked = lockReason(task.execution_status as string, task.publish_at as string | null);
+  if (locked) {
+    return (
+      <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
+        <Link href={`/u/${code}/task/${id}`} className="font-ui text-sm text-accent hover:underline">← Back to task</Link>
+        <p className="mt-6 card p-6 text-sm text-muted">🔒 {locked}. This post can&apos;t be edited.</p>
+      </div>
+    );
+  }
+
   const uniOpts: Opt[] = (unis ?? [])
     .filter((u) => !u.hidden || u.id === task.university_id)
     .map((u) => ({ value: u.id as string, label: u.name as string }));

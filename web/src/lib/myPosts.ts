@@ -36,6 +36,7 @@ export type PostRow = {
   batches: string[] | null;
   execution_status: string;
   proof_count?: number;
+  content_edited_at?: string | null; // 0063
   university: { name: string; code: string } | null;
 };
 
@@ -49,7 +50,8 @@ export type PostGroup = {
   channel: string | null;
   contentType: string | null;
   batches: string[] | null;
-  posts: { id: string; status: string; proofCount: number; university: { name: string; code: string } | null }[];
+  editedAt: string | null; // latest "Edited" time of the group's posts (0063)
+  posts: { id: string; status: string; proofCount: number; publishAt: string | null; university: { name: string; code: string } | null }[];
   published: number;
   blocked: number; // blocked + restricted
   pending: number; // pending + in progress
@@ -76,12 +78,13 @@ export function groupPosts(rows: PostRow[]): PostGroup[] {
     if (!g) {
       g = {
         key, groupId: r.post_group_id, firstId: r.id, creatorId: r.created_source_by, createdAt: r.created_at, publishAt: r.publish_at,
-        channel: r.channel, contentType: r.content_type, batches: r.batches,
+        channel: r.channel, contentType: r.content_type, batches: r.batches, editedAt: null,
         posts: [], published: 0, blocked: 0, pending: 0,
       };
       m.set(key, g);
     }
-    g.posts.push({ id: r.id, status: r.execution_status, proofCount: r.proof_count ?? 0, university: r.university });
+    g.posts.push({ id: r.id, status: r.execution_status, proofCount: r.proof_count ?? 0, publishAt: r.publish_at, university: r.university });
+    if (r.content_edited_at && (!g.editedAt || Date.parse(r.content_edited_at) > Date.parse(g.editedAt))) g.editedAt = r.content_edited_at;
     g[statusBucket(r.execution_status)]++;
   }
   for (const g of m.values()) g.posts.sort((a, b) => (a.university?.name ?? "").localeCompare(b.university?.name ?? ""));

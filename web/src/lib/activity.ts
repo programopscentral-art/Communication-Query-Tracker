@@ -24,7 +24,8 @@ export type Changes = {
 };
 
 export type PostGroupChange = {
-  change?: "edited" | "deleted";
+  change?: "edited" | "deleted" | "deleted_selected"; // deleted_selected = My posts → Delete selected (0063)
+  groups?: number;
   message?: string;
   fields?: Record<string, Change>;
   total?: number;
@@ -34,6 +35,7 @@ export type PostGroupChange = {
   deleted?: number;
   kept_done?: number;
   kept_proof?: number;
+  locked?: number; // 0063 (Edit all): less than 30 minutes to publish
   universities?: { id: string; name: string | null; result: string; status?: string }[];
   university_ids?: string[];
 };
@@ -56,15 +58,22 @@ function groupMessage(g: PostGroupChange): string {
 }
 
 /** Main History feed: one line for the whole group. */
+function deleteParts(g: PostGroupChange): string[] {
+  const parts = [`deleted ${g.deleted ?? 0} of ${g.total ?? 0}`];
+  if (g.kept_done) parts.push(`${g.kept_done} kept (already done)`);
+  if (g.kept_proof) parts.push(`${g.kept_proof} kept (proof images)`);
+  return parts;
+}
+
 export function describeGroupChange(g: PostGroupChange): string {
-  if (g.change === "deleted") {
-    const parts = [`deleted ${g.deleted ?? 0} of ${g.total ?? 0}`];
-    if (g.kept_done) parts.push(`${g.kept_done} kept (already done)`);
-    if (g.kept_proof) parts.push(`${g.kept_proof} kept (proof images)`);
-    return `🗑️ Group delete${groupMessage(g)}: ${parts.join(", ")}`;
+  if (g.change === "deleted_selected") {
+    const n = g.groups ?? 0;
+    return `🗑️ Delete selected (${n} ${n === 1 ? "post" : "posts"})${groupMessage(g)}: ${deleteParts(g).join(", ")}`;
   }
+  if (g.change === "deleted") return `🗑️ Group delete${groupMessage(g)}: ${deleteParts(g).join(", ")}`;
   const parts = [`updated ${g.updated ?? 0} of ${g.total ?? 0}`];
   if (g.done) parts.push(`${g.done} already done`);
+  if (g.locked) parts.push(`${g.locked} locked (less than 30 minutes to publish)`);
   if (g.unchanged) parts.push(`${g.unchanged} already had these values`);
   return `✏️ Group edit${groupMessage(g)} (${groupFields(g)}): ${parts.join(", ")}`;
 }
@@ -74,12 +83,23 @@ export function describeGroupChangeFor(g: PostGroupChange, universityId: string,
   const u = (g.universities ?? []).find((x) => x.id === universityId);
   const status = u?.status ? (STATUS_LABEL[u.status] ?? u.status) : "";
   const by = `by ${actor}`;
+  if (g.change === "deleted_selected") {
+    // One university can have posts in several of the selected groups: count its results.
+    const mine = (g.universities ?? []).filter((x) => x.id === universityId);
+    const n = (r: string) => mine.filter((x) => x.result === r).length;
+    const parts: string[] = [];
+    if (n("deleted")) parts.push(`${n("deleted")} deleted`);
+    if (n("kept_done")) parts.push(`${n("kept_done")} kept (already done)`);
+    if (n("kept_proof")) parts.push(`${n("kept_proof")} kept (proof images)`);
+    return `🗑️ Delete selected ${by}${groupMessage(g)}: ${parts.join(", ") || "nothing changed here"}`;
+  }
   if (g.change === "deleted") {
     if (u?.result === "deleted") return `🗑️ Deleted via group delete ${by}${groupMessage(g)}`;
     if (u?.result === "kept_proof") return `Kept (has proof images) — group delete ${by}${groupMessage(g)}`;
     return `Kept (already ${status || "done"}) — group delete ${by}${groupMessage(g)}`;
   }
   if (u?.result === "updated") return `✏️ Edited via group edit ${by} (${groupFields(g)})${groupMessage(g)}`;
+  if (u?.result === "kept_locked") return `Not changed (locked: less than 30 minutes to publish) — group edit ${by}${groupMessage(g)}`;
   if (u?.result === "unchanged") return `Already up to date — group edit ${by}${groupMessage(g)}`;
   return `Not changed (already ${status || "done"}) — group edit ${by}${groupMessage(g)}`;
 }

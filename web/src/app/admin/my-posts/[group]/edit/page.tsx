@@ -7,6 +7,7 @@ import { Reveal } from "@/components/ui/Reveal";
 import type { Opt } from "@/components/DynamicSelect";
 import { GroupEditForm } from "@/components/GroupEditForm";
 import { GROUP_TEXT_FIELDS, commonValue, messageStart, type GroupFormValues, type GroupTextField } from "@/lib/myPosts";
+import { lockReason, LOCKED_SOON } from "@/lib/postLock";
 
 async function refOpts(supabase: Awaited<ReturnType<typeof createClient>>, table: string, keep: string[] = []): Promise<Opt[]> {
   // Hidden values (Admin → Lists, 0054) are left out — except ones these posts already have.
@@ -35,8 +36,12 @@ export default async function EditPostGroup({ params, searchParams }: { params: 
   const posts = (rows ?? []) as unknown as (Record<GroupTextField, string | null> & {
     id: string; execution_status: string; publish_at: string | null; batches: string[] | null; universities: { name: string } | null;
   })[];
-  const pending = posts.filter((p) => p.execution_status === "pending");
-  const done = posts.length - pending.length;
+  // PB-02 (0063): only pending posts more than 30 minutes before publishing can be edited.
+  const now = Date.now();
+  const editable = posts.filter((p) => !lockReason(p.execution_status, p.publish_at, now));
+  const lockedSoon = posts.filter((p) => p.execution_status === "pending" && lockReason(p.execution_status, p.publish_at, now));
+  const pending = editable;
+  const done = posts.filter((p) => p.execution_status !== "pending").length;
 
   const shell = (body: React.ReactNode) => (
     <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
@@ -55,7 +60,9 @@ export default async function EditPostGroup({ params, searchParams }: { params: 
   if (pending.length === 0) {
     return shell(
       <p className="card p-6 text-sm text-muted">
-        All {posts.length} {posts.length === 1 ? "post is" : "posts are"} already done (published, blocked, restricted or in progress), so there is nothing left to edit.
+        {lockedSoon.length > 0
+          ? <>🔒 {LOCKED_SOON}. Nothing can be edited: {lockedSoon.length} pending {lockedSoon.length === 1 ? "post is" : "posts are"} within 30 minutes of publishing{done > 0 ? `, ${done} already done` : ""}.</>
+          : <>All {posts.length} {posts.length === 1 ? "post is" : "posts are"} already done (published, blocked, restricted or in progress), so there is nothing left to edit.</>}
       </p>,
     );
   }
@@ -102,6 +109,8 @@ export default async function EditPostGroup({ params, searchParams }: { params: 
         pending: pending.length,
         done,
         doneNames: posts.filter((p) => p.execution_status !== "pending").map((p) => p.universities?.name ?? "—").sort(),
+        locked: lockedSoon.length,
+        lockedNames: lockedSoon.map((p) => p.universities?.name ?? "—").sort(),
       }}
       options={{ team, updateType, category, priority, channel, contentType, audience, batches }}
     />,

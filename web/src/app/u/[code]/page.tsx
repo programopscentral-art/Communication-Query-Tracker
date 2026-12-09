@@ -24,6 +24,7 @@ type Task = {
   source_gid: string | null;
   source_row: number | null;
   batches: string[] | null;
+  content_edited_at: string | null; // 0063 "Edited"
 };
 
 export default async function UniversityBoard({
@@ -49,7 +50,7 @@ export default async function UniversityBoard({
   const { gte, lt } = istWindow(view);
   let q = supabase
     .from("tasks")
-    .select("id, team, update_type, category, priority, channel, content_type, publish_at, execution_status, source_gid, source_row, batches")
+    .select("id, team, update_type, category, priority, channel, content_type, publish_at, execution_status, source_gid, source_row, batches, content_edited_at")
     .eq("university_id", uni.id)
     .order("publish_at", { ascending: view !== "yesterday", nullsFirst: false });
   if (gte) q = q.gte("publish_at", gte);
@@ -134,6 +135,11 @@ export default async function UniversityBoard({
                       <p className="mt-1 flex min-w-0 items-center gap-2 text-xs text-muted">
                         <span className="truncate">{[t.team, t.update_type, t.category].filter(Boolean).join(" / ")}</span>
                         <BatchTag batches={t.batches} />
+                        {t.content_edited_at && (
+                          <span className="shrink-0 rounded-full bg-line-soft px-2 py-0.5 font-ui text-[10px] font-medium text-muted" title="When this post's content was last edited">
+                            Edited {fmtIST(t.content_edited_at)}
+                          </span>
+                        )}
                       </p>
                     </div>
                     <div className="ml-3 shrink-0 text-right">
