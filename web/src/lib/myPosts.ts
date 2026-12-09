@@ -128,47 +128,22 @@ export function describeBatches(b: readonly string[] | null | undefined, allBatc
 
 // ── Edit all (0062) ─────────────────────────────────────────────────────────────────────────────
 
-/** Text fields Edit all can change (tasks columns); plus publish_at (IST input), batches and channels (PB-05). */
-export const GROUP_TEXT_FIELDS = [
+/** Since 0066 Edit all changes ONLY the message (every other field is read-only after creation; the database
+ *  refuses the rest). These are the other fields, shown read-only on the Edit all page. */
+export const GROUP_READONLY_FIELDS = [
   "team", "update_type", "category", "priority", "content_type",
-  "target_audience", "message_content", "poster_drive_link", "special_instructions",
+  "target_audience", "poster_drive_link", "special_instructions",
 ] as const;
-export type GroupTextField = (typeof GROUP_TEXT_FIELDS)[number];
+export type GroupReadonlyField = (typeof GROUP_READONLY_FIELDS)[number];
 
-/** The form's values: text fields as typed, publish_at as the IST datetime-local value, batches as stored. */
-export type GroupFormValues = Record<GroupTextField, string> & { publish_at: string; batches: string[] | null; channels: string[] | null };
-export type GroupPatch = Partial<Record<GroupTextField, string | null>> & { publish_at?: string | null; batches?: string[] | null; channels?: string[] | null };
-
-/** IST wall-clock "YYYY-MM-DDTHH:MM" → UTC ISO (India = UTC+5:30, no DST). */
-export function istInputToUTC(v: string | null | undefined): string | null {
-  const m = (v ?? "").match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
-  if (!m) return null;
-  const [, y, mo, d, h, mi] = m;
-  return new Date(Date.UTC(+y, +mo - 1, +d, +h, +mi) - IST_OFFSET_MIN * 60000).toISOString();
-}
+export type GroupFormValues = { message_content: string };
+export type GroupPatch = { message_content?: string | null };
 
 const norm = (s: string | null | undefined) => (s ?? "").replace(/\r\n/g, "\n").trim();
-const sameList = (a: readonly string[] | null, b: readonly string[] | null) => {
-  const x = [...(a ?? [])].sort(), y = [...(b ?? [])].sort();
-  return x.length === y.length && x.every((v, i) => v === y[i]);
-};
 
-/** Only the fields the admin changed (form vs. what the form was prefilled with). Empty text → null. */
+/** The message, only if the admin changed it (form vs. what the form was prefilled with). Empty → null. */
 export function buildGroupPatch(orig: GroupFormValues, now: GroupFormValues): GroupPatch {
-  const patch: GroupPatch = {};
-  for (const f of GROUP_TEXT_FIELDS) {
-    if (norm(orig[f]) !== norm(now[f])) patch[f] = norm(now[f]) || null;
-  }
-  if (norm(orig.publish_at) !== norm(now.publish_at)) patch.publish_at = istInputToUTC(now.publish_at);
-  if (!sameList(orig.batches, now.batches)) patch.batches = now.batches && now.batches.length ? now.batches : null;
-  if (!sameList(orig.channels, now.channels)) patch.channels = now.channels && now.channels.length ? now.channels : null;
-  return patch;
-}
-
-/** True when a publish time is earlier than the current minute (the database refuses it too). */
-export function isPastPublish(iso: string | null | undefined, nowMs = Date.now()): boolean {
-  if (!iso) return false;
-  return Date.parse(iso) < Math.floor(nowMs / 60000) * 60000;
+  return norm(orig.message_content) !== norm(now.message_content) ? { message_content: norm(now.message_content) || null } : {};
 }
 
 /** Which My posts tab a publish time falls in (to return to the group after Edit all). */

@@ -8,10 +8,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { requireAdmin, isFullAdmin, READ_ONLY_MESSAGE } from "@/lib/auth";
-import { batchesFromForm } from "@/lib/batches";
-import { channelsFromForm } from "@/lib/channels";
-import { GROUP_TEXT_FIELDS, buildGroupPatch, tabFor, type GroupFormValues } from "@/lib/myPosts";
-import { isTooSoon, PUBLISH_TOO_SOON } from "@/lib/postLock";
+import { buildGroupPatch, tabFor, type GroupFormValues } from "@/lib/myPosts";
 
 export type GroupEditState = { error?: string };
 export type GroupDeleteResult = { tone: "success" | "error"; title: string; detail?: string };
@@ -24,15 +21,12 @@ function dbMessage(e: { code?: string; message?: string }, what: string): string
   return `Couldn't ${what}. Please try again.`;
 }
 
+/** Only the message is read from the form (0066); any other field sent is ignored. */
 function formValues(fd: FormData): GroupFormValues {
-  const v = Object.fromEntries(GROUP_TEXT_FIELDS.map((f) => [f, String(fd.get(f) ?? "")])) as unknown as GroupFormValues;
-  v.publish_at = String(fd.get("publish_at") ?? "");
-  v.batches = batchesFromForm(fd.getAll("batches"));
-  v.channels = channelsFromForm(fd.getAll("channels"));
-  return v;
+  return { message_content: String(fd.get("message_content") ?? "") };
 }
 
-/** Edit all: writes only the fields that changed, to the group's pending posts. */
+/** Edit all: writes the message (if it changed) to the group's pending posts. */
 export async function editPostGroup(_prev: GroupEditState, fd: FormData): Promise<GroupEditState> {
   const me = await requireAdmin();
   if (!isFullAdmin(me)) return { error: READ_ONLY_MESSAGE };
@@ -47,8 +41,7 @@ export async function editPostGroup(_prev: GroupEditState, fd: FormData): Promis
   }
 
   const patch = buildGroupPatch(orig, formValues(fd));
-  if (Object.keys(patch).length === 0) return { error: "Nothing changed — edit a field first." };
-  if (isTooSoon(patch.publish_at)) return { error: PUBLISH_TOO_SOON }; // 0064: the database refuses it too
+  if (Object.keys(patch).length === 0) return { error: "Nothing changed — edit the message first." };
 
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("edit_post_group", { p_group: group, p_patch: patch });
@@ -58,7 +51,7 @@ export async function editPostGroup(_prev: GroupEditState, fd: FormData): Promis
   revalidatePath("/admin/my-posts");
   revalidatePath("/admin/schedule");
   const p = new URLSearchParams();
-  const tab = tabFor(patch.publish_at !== undefined ? patch.publish_at : (String(fd.get("publish_iso") ?? "") || null));
+  const tab = tabFor(String(fd.get("publish_iso") ?? "") || null);
   if (tab !== "upcoming") p.set("tab", tab);
   if (fd.get("who") === "everyone") p.set("who", "everyone");
   p.set("edited", [r.updated, r.total, r.done, r.unchanged, r.locked ?? 0].join("-"));
