@@ -104,6 +104,8 @@ export type ReminderCardInput = {
   publishAt: string | null;
   priority: string | null;
   batches: readonly string[] | null;
+  /** Today's active batches, to spell out "All" ("All batches (2024, 2025, 2026)"). */
+  activeBatches?: readonly string[];
   tagged: CardPerson[]; // get an @mention
   notTagged: string[]; // names shown in plain text
 };
@@ -184,7 +186,7 @@ export function buildReminderCard(d: ReminderCardInput) {
         { title: "Content type", value: d.contentType || "—" },
         { title: "Publish time", value: `${when} IST` },
         { title: "Priority", value: d.priority || "Normal" },
-        { title: "Batches", value: formatBatches(d.batches) },
+        { title: "Batches", value: formatBatches(d.batches, d.activeBatches) },
       ],
     },
   ];

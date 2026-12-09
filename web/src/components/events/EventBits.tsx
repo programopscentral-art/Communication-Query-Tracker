@@ -50,13 +50,13 @@ export function Completion({ done, total }: { done: number; total: number }) {
 }
 
 /** Read-only event details (what the Student Engagement team entered). */
-export function DetailsCard({ event, universityName }: { event: Record<string, unknown>; universityName?: string | null }) {
+export function DetailsCard({ event, universityName, activeBatches }: { event: Record<string, unknown>; universityName?: string | null; activeBatches?: readonly string[] }) {
   const v = (k: string) => (event[k] as string | null) ?? null;
   return (
     <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3">
       <Item label="University / campus" value={universityName ?? v("university_raw")} />
       <Item label="Event date" value={<EventWhen date={v("event_date")} end={v("event_end_date")} text={v("event_date_text")} />} />
-      <Item label="Batches" value={formatBatches(event.batches as string[] | null | undefined)} />
+      <Item label="Batches" value={formatBatches(event.batches as string[] | null | undefined, activeBatches)} />
       {DETAIL_FIELDS.map((f) => <Item key={f.key} label={f.label} value={v(f.key)} />)}
     </dl>
   );

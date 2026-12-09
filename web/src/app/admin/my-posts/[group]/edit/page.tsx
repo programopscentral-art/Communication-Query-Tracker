@@ -9,6 +9,7 @@ import { GROUP_READONLY_FIELDS, commonValue, messageStart, type GroupReadonlyFie
 import { lockReason, LOCKED_SOON } from "@/lib/postLock";
 import { formatChannels } from "@/lib/channels";
 import { formatBatches } from "@/lib/batches";
+import { getActiveBatches } from "@/lib/activeBatches";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -64,6 +65,7 @@ export default async function EditPostGroup({ params, searchParams }: { params: 
 
   // Prefill the message from the pending posts (the one most of them have); the rest is shown read-only.
   const msg = commonValue(pending.map((p) => p.message_content ?? ""));
+  const activeBatches = await getActiveBatches();
   const orig = { message_content: msg.value ?? "" };
   const show = (vals: string[]): [string | null, string | undefined] => {
     const c = commonValue(vals);
@@ -82,7 +84,7 @@ export default async function EditPostGroup({ params, searchParams }: { params: 
     row("Channels", pending.map((p) => formatChannels(p.channels, p.channel))),
     row("Content Type", pending.map((p) => p.content_type ?? "")),
     row("Target Audience", pending.map((p) => p.target_audience ?? "")),
-    row("Batches", pending.map((p) => formatBatches(p.batches))),
+    row("Batches", pending.map((p) => formatBatches(p.batches, activeBatches))),
     row("Publish At (IST)", pending.map((p) => (p.publish_at ? fmtIST(p.publish_at) : ""))),
     row("Poster Drive link", pending.map((p) => p.poster_drive_link ?? "")),
     row("Special Instructions", pending.map((p) => p.special_instructions ?? "")),

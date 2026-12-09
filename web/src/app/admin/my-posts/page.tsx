@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { requireAdmin, isFullAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+import { formatBatches } from "@/lib/batches";
+import { getActiveBatches } from "@/lib/activeBatches";
 import { fmtIST } from "@/lib/format";
 import { Reveal } from "@/components/ui/Reveal";
 import { MyPostsList, type MyPostsGroupView } from "@/components/MyPostsList";
 import {
-  MY_POSTS_TABS, isMyPostsTab, tabWindow, groupPosts, sortGroups, matchesSearch, describeBatches, messageStart,
+  MY_POSTS_TABS, isMyPostsTab, tabWindow, groupPosts, sortGroups, matchesSearch, messageStart,
   type MyPostsTab, type PostRow,
 } from "@/lib/myPosts";
 
@@ -96,8 +98,7 @@ export default async function MyPosts({ searchParams }: { searchParams: Promise<
     const { data } = await supabase.from("app_users").select("id, full_name, email").in("id", creatorIds);
     for (const u of data ?? []) names.set(u.id as string, (u.full_name as string | null) || (u.email as string | null) || "Unknown");
   }
-  const { data: batchRows } = await supabase.from("ref_batch").select("value, hidden");
-  const allBatches = (batchRows ?? []).filter((b) => !b.hidden).map((b) => b.value as string);
+  const allBatches = await getActiveBatches();
 
   if (q) groups = groups.filter((g) => matchesSearch(g, q, messages.get(g.firstId) ?? "", names.get(g.creatorId) ?? ""));
   const total = groups.length;
@@ -108,7 +109,7 @@ export default async function MyPosts({ searchParams }: { searchParams: Promise<
     message: messageStart(messages.get(g.firstId)),
     channel: g.channel,
     contentType: g.contentType,
-    batches: describeBatches(g.batches, allBatches),
+    batches: formatBatches(g.batches, allBatches),
     publishLabel: g.publishAt ? fmtIST(g.publishAt) : "not set",
     createdLabel: fmtIST(g.createdAt),
     editedLabel: g.editedAt ? fmtIST(g.editedAt) : null,

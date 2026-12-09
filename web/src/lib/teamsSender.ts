@@ -13,6 +13,7 @@ import {
 } from "@/lib/teamsCard";
 import { isStepKey, type StepKey } from "@/lib/reminderSteps";
 import { REPORT_TOTAL } from "@/lib/events";
+import { loadActiveBatches } from "@/lib/batches";
 
 // Delivers due post reminders as Teams cards: ONE card per post per reminder
 // step, to the university's channel, @mentioning the staff that step tags.
@@ -91,6 +92,8 @@ export interface TeamsStore {
   staff(ids: string[]): Promise<StaffRow[]>;
   /** Card wording per schedule step (reminder_steps). */
   steps(): Promise<Map<StepKey, StepWording>>;
+  /** Today's active batches (to spell out "All" on cards). Optional for in-memory test stores. */
+  activeBatches?(): Promise<string[]>;
   enabledUniversities(ids: string[]): Promise<Set<string>>;
   webhook(universityId: string): Promise<string | null>;
   updateJobs(ids: string[], patch: Record<string, unknown>): Promise<void>;
@@ -177,6 +180,7 @@ export async function runTeamsSender(
   ]);
   const taskById = new Map(tasks.map((t) => [t.id, t]));
   const staffById = new Map(staff.map((b) => [b.id, b]));
+  const activeBatches = tasks.some((t) => t.batches?.includes("All")) && store.activeBatches ? await store.activeBatches() : [];
   const enabled = await store.enabledUniversities([...new Set(tasks.map((t) => t.university_id))]);
 
   const skip = async (jobs: ClaimedJob[], reason: string) => {
@@ -238,6 +242,7 @@ export async function runTeamsSender(
       publishAt: t.publish_at,
       priority: t.priority,
       batches: t.batches,
+      activeBatches,
       tagged: tagged.map((j) => ({ name: person(j).name, email: person(j).email! })),
       notTagged: untagged.map((j) => person(j).name),
     });
@@ -479,6 +484,9 @@ export function supabaseTeamsStore(supabase: DB): TeamsStore {
     async staff(ids) {
       if (!ids.length) return [];
       return must(await supabase.from("boas").select("id, name, email, active").in("id", ids), "read staff") as StaffRow[];
+    },
+    async activeBatches() {
+      return loadActiveBatches(supabase);
     },
     async steps() {
       const rows = must(await supabase.from("reminder_steps").select("key, heading, message"), "read the reminder schedule") as { key: string; heading: string; message: string }[];

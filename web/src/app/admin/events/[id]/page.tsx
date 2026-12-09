@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { Reveal } from "@/components/ui/Reveal";
 import { ViewInSheet } from "@/components/ViewInSheet";
 import { ReportBadge, ReportMeter, DetailsCard, EventWhen } from "@/components/events/EventBits";
+import { getActiveBatches } from "@/lib/activeBatches";
 import { EventDetailsForm, EventReportForm, DeleteEventButton, SendReportNowButton } from "@/components/events/EventForms";
 import { loadEventOptions } from "@/lib/eventOptions";
 import { periodLabel, DESCRIPTION_FIELD, REPORT_TOTAL } from "@/lib/events";
@@ -92,7 +93,7 @@ export default async function AdminEvent({
           />
         ) : (
           <div className="card space-y-4 p-6">
-            <DetailsCard event={ev} universityName={uni?.name} />
+            <DetailsCard event={ev} universityName={uni?.name} activeBatches={await getActiveBatches()} />
             <div className="border-t border-line pt-3">
               <p className="font-ui text-[10px] uppercase tracking-wider text-muted">{DESCRIPTION_FIELD.label}</p>
               <p className="mt-0.5 whitespace-pre-line break-words text-sm text-ink">{ev.description || "—"}</p>

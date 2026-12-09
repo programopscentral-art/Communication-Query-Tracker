@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { fmtIST } from "@/lib/format";
 import { istWindow, dateWindow, isViewKey, type ViewKey } from "@/lib/time";
 import { StatusBadge, PriorityBadge, BatchTag } from "@/components/Badges";
+import { getActiveBatches } from "@/lib/activeBatches";
 import { Reveal } from "@/components/ui/Reveal";
 import { ViewTabs } from "@/components/ViewTabs";
 import { UniSelect } from "@/components/UniSelect";
@@ -21,6 +22,7 @@ export default async function AdminSchedule({
   // A specific date (?date=YYYY-MM-DD) overrides the range tabs.
   const dateActive = !!sp.date;
   const supabase = await createClient();
+  const activeBatches = await getActiveBatches();
 
   const { data: unis } = await supabase.from("universities").select("id, name, code").order("name");
   const uniByCode = new Map((unis ?? []).map((u) => [u.code, u.id as string]));
@@ -80,7 +82,7 @@ export default async function AdminSchedule({
                           </p>
                           <p className="flex min-w-0 items-center gap-2 text-xs text-muted">
                             <span className="truncate">{[t.channel, t.content_type, t.team].filter(Boolean).join(" · ")}</span>
-                            <BatchTag batches={t.batches as string[] | null} />
+                            <BatchTag batches={t.batches as string[] | null} active={activeBatches} />
                           </p>
                         </div>
                       </div>

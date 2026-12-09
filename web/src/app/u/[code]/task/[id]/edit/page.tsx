@@ -9,6 +9,7 @@ import { MessageField } from "@/components/MessageField";
 import { lockReason } from "@/lib/postLock";
 import { formatChannels } from "@/lib/channels";
 import { formatBatches } from "@/lib/batches";
+import { getActiveBatches } from "@/lib/activeBatches";
 import { ReadOnlyPostFields } from "@/components/ReadOnlyPostFields";
 
 /** 0066: after creation only the message can be edited (the server action and the database refuse anything else). */
@@ -33,6 +34,7 @@ export default async function EditTask({ params }: { params: Promise<{ code: str
   }
 
   const uni = task.universities as { name: string } | null;
+  const activeBatches = await getActiveBatches();
   const rows: [string, string | null][] = [
     ["University", uni?.name ?? null],
     ["Team", task.team],
@@ -42,7 +44,7 @@ export default async function EditTask({ params }: { params: Promise<{ code: str
     ["Channels", formatChannels(task.channels as string[] | null, task.channel as string | null)],
     ["Content Type", task.content_type],
     ["Target Audience", task.target_audience],
-    ["Batches", formatBatches(task.batches as string[] | null)],
+    ["Batches", formatBatches(task.batches as string[] | null, activeBatches)],
     ["Publish At (IST)", task.publish_at ? fmtIST(task.publish_at as string) : null],
     ["Poster Drive link", task.poster_drive_link],
     ["Special Instructions", task.special_instructions],

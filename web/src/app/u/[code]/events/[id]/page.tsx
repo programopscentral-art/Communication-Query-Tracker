@@ -4,6 +4,7 @@ import { requireUniversityAccess } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { Reveal } from "@/components/ui/Reveal";
 import { ReportBadge, ReportMeter, DetailsCard, EventWhen } from "@/components/events/EventBits";
+import { getActiveBatches } from "@/lib/activeBatches";
 import { EventReportForm } from "@/components/events/EventForms";
 import { periodLabel, REPORT_TOTAL, DESCRIPTION_FIELD } from "@/lib/events";
 import { fmtIST } from "@/lib/format";
@@ -38,7 +39,7 @@ export default async function UniversityEvent({ params }: { params: Promise<{ co
       <Reveal delay={0.05} className="mt-6">
         <div className="card space-y-4 p-6">
           <p className="font-ui text-xs font-semibold uppercase tracking-wider text-muted">Event details · from the Student Engagement team</p>
-          <DetailsCard event={ev} universityName={uni.name} />
+          <DetailsCard event={ev} universityName={uni.name} activeBatches={await getActiveBatches()} />
           {ev.admin_comments && (
             <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 font-ui text-sm text-amber-900">
               <b>Note from the Student Engagement team:</b> {ev.admin_comments}

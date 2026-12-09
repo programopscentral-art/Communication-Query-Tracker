@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { fmtIST } from "@/lib/format";
 import { istWindow, isViewKey, type ViewKey } from "@/lib/time";
 import { StatusBadge, PriorityBadge, BatchTag } from "@/components/Badges";
+import { getActiveBatches } from "@/lib/activeBatches";
 import { Reveal } from "@/components/ui/Reveal";
 import { ViewTabs } from "@/components/ViewTabs";
 import { STEP_COLUMNS, rolesText, scheduleSummary, type ReminderStep } from "@/lib/reminderSteps";
@@ -61,10 +62,11 @@ export default async function UniversityBoard({
   if (view === "overdue") q = q.in("execution_status", ["pending", "in_progress"]);
 
   // schedule + tasks in parallel — one round-trip, not two
-  const [{ data: stepRows }, { data }, overdueRows] = await Promise.all([
+  const [{ data: stepRows }, { data }, overdueRows, activeBatches] = await Promise.all([
     supabase.from("reminder_steps").select(STEP_COLUMNS).order("position"),
     q.limit(500),
     loadOverdue(supabase, uni.id),
+    getActiveBatches(),
   ]);
   const steps = (stepRows ?? []) as ReminderStep[];
   const tasks = (data ?? []) as Task[];
@@ -137,7 +139,7 @@ export default async function UniversityBoard({
                       </div>
                       <p className="mt-1 flex min-w-0 items-center gap-2 text-xs text-muted">
                         <span className="truncate">{[t.team, t.update_type, t.category].filter(Boolean).join(" / ")}</span>
-                        <BatchTag batches={t.batches} />
+                        <BatchTag batches={t.batches} active={activeBatches} />
                         {t.content_edited_at && (
                           <span className="shrink-0 rounded-full bg-line-soft px-2 py-0.5 font-ui text-[10px] font-medium text-muted" title="When this post's content was last edited">
                             Edited {fmtIST(t.content_edited_at)}

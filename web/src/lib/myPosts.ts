@@ -116,16 +116,6 @@ export function matchesSearch(g: PostGroup, q: string, message: string, creatorN
   return hay.includes(needle);
 }
 
-/** "All batches (2025, 2026)" · "2025, 2026" · "—" — "All" spelled out with the actual batches. */
-export function describeBatches(b: readonly string[] | null | undefined, allBatches: readonly string[]): string {
-  if (!b || b.length === 0) return "—";
-  if (b.includes("All")) {
-    const list = [...allBatches].filter((x) => x !== "All").sort();
-    return list.length ? `All batches (${list.join(", ")})` : "All batches";
-  }
-  return [...b].sort().join(", ");
-}
-
 // ── Edit all (0062) ─────────────────────────────────────────────────────────────────────────────
 
 /** Since 0066 Edit all changes ONLY the message (every other field is read-only after creation; the database

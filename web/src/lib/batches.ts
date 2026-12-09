@@ -44,9 +44,27 @@ export async function loadBatchAliases(supabase: { from: (t: string) => any }): 
   return m;
 }
 
-/** "All batches" · "2025, 2026" · "—" */
-export function formatBatches(b: readonly string[] | null | undefined): string {
+/** Batch names in display order: "2024, 2025, 2026" (numbers in numeric order), "All" left out, no duplicates. */
+export function sortBatchNames(list: readonly string[]): string[] {
+  return [...new Set(list.filter((x) => x && x !== ALL_BATCHES))].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+}
+
+/** "All batches (2024, 2025, 2026)" · "2025, 2026" · "—". "All" is spelled out with `active` = the batches active in
+ *  PingBoard right now (Admin → Lists, not hidden) — today's list, also for older posts / events. Display only:
+ *  the stored value stays ["All"]. Without a list (or an empty one) it reads "All batches". */
+export function formatBatches(b: readonly string[] | null | undefined, active?: readonly string[] | null): string {
   if (!b || b.length === 0) return "—";
-  if (b.includes(ALL_BATCHES)) return "All batches";
+  if (b.includes(ALL_BATCHES)) {
+    const list = sortBatchNames(active ?? []);
+    return list.length ? `All batches (${list.join(", ")})` : "All batches";
+  }
   return [...b].sort().join(", ");
+}
+
+/** The batches active in PingBoard right now (ref_batch, not hidden), in display order. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function loadActiveBatches(supabase: { from: (t: string) => any }): Promise<string[]> {
+  const { data, error } = await supabase.from("ref_batch").select("value, hidden");
+  if (error) return [];
+  return sortBatchNames(((data ?? []) as { value: string; hidden: boolean | null }[]).filter((r) => !r.hidden).map((r) => r.value));
 }

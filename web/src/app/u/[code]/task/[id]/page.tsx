@@ -11,6 +11,7 @@ import { DeleteTaskButton } from "@/components/DeleteTaskButton";
 import { StatusUpdateForm, ProofGallery, type ProofItem } from "@/components/StatusUpdateForm";
 import { PROOF_BUCKET } from "@/lib/proof";
 import { formatBatches } from "@/lib/batches";
+import { getActiveBatches } from "@/lib/activeBatches";
 import { MessageActions } from "@/components/MessageActions";
 import { posterFileName } from "@/lib/poster";
 import { lockReason } from "@/lib/postLock";
@@ -96,6 +97,7 @@ export default async function TaskDetail({ params }: { params: Promise<{ code: s
   }));
 
   const posterFile = posterFileName(task.poster_drive_link as string | null);
+  const activeBatches = await getActiveBatches();
 
   return (
     <div className="mx-auto max-w-2xl px-4 py-10 sm:px-6">
@@ -156,7 +158,7 @@ export default async function TaskDetail({ params }: { params: Promise<{ code: s
             <Field label={channels.length > 1 ? "Channels" : "Channel"} value={formatChannels(task.channels as string[] | null, task.channel as string | null)} />
             <Field label="Content Type" value={task.content_type} />
             <Field label="Target Audience" value={task.target_audience} />
-            <Field label="Batches" value={formatBatches(task.batches as string[] | null)} />
+            <Field label="Batches" value={formatBatches(task.batches as string[] | null, activeBatches)} />
             <Field label="Publish At (IST)" value={fmtIST(task.publish_at)} />
             <Field label="Actual Publish" value={fmtIST(task.actual_publish_date)} />
           </dl>
