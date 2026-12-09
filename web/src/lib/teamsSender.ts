@@ -7,12 +7,13 @@ import {
   inQuietWindow,
   isTaggableEmail,
   NOT_TAGGED_REASON,
+  reportCardFields,
   scrub,
   type EventStage,
   type PostResult,
 } from "@/lib/teamsCard";
 import { isStepKey, type StepKey } from "@/lib/reminderSteps";
-import { REPORT_TOTAL } from "@/lib/events";
+import { REPORT_FIELD_COLS } from "@/lib/events";
 import { loadActiveBatches } from "@/lib/batches";
 
 // Delivers due post reminders as Teams cards: ONE card per post per reminder
@@ -66,8 +67,11 @@ export type EventRow = {
   event_end_date: string | null;
   event_date_text: string | null;
   report_filled: number;
+  report_submit_required: boolean;
+  report_fields_filled: number;
+  report_done: boolean;
   universities: { id: string; name: string; code: string } | null;
-};
+} & Record<string, unknown>;
 export type CardLog = {
   kind: "reminder" | "test" | "event";
   university_id: string;
@@ -356,7 +360,7 @@ async function sendReportReminders(
     const e = eventById.get(rows[0].event_id);
     const uni = e?.universities;
     if (!e || !uni) return skip(rows, "Event no longer exists");
-    if (e.report_filled >= REPORT_TOTAL) return skip(rows, "Report already complete");
+    if (e.report_done) return skip(rows, e.report_submit_required ? "Report already submitted" : "Report already complete");
     if (!enabled.has(uni.id)) return skip(rows, `Teams reminders are off for ${uni.name}`);
     if (broken.has(uni.id)) return fail(rows, broken.get(uni.id)!);
     const url = await urlFor(uni.id);
@@ -379,7 +383,7 @@ async function sendReportReminders(
         eventId: e.id,
         title: e.title,
         when: eventWhen(e),
-        filled: e.report_filled,
+        ...reportCardFields(e),
         tagged: tagged.map((n) => ({ name: person(n).name, email: person(n).email! })),
         notTagged: untagged.map((n) => person(n).name),
       }),
@@ -528,7 +532,7 @@ export function supabaseTeamsStore(supabase: DB): TeamsStore {
       return must(
         await supabase
           .from("events")
-          .select("id, title, event_date, event_end_date, event_date_text, report_filled, universities(id, name, code)")
+          .select(`id, title, event_date, event_end_date, event_date_text, report_filled, report_submit_required, report_fields_filled, report_done, ${REPORT_FIELD_COLS}, universities(id, name, code)`)
           .in("id", ids),
         "read events",
       ) as unknown as EventRow[];

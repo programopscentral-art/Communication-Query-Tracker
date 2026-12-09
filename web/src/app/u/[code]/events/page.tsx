@@ -100,9 +100,9 @@ export default async function UniversityEvents({
               {isOverdue(e, cutoff) ? (
                 <span className="rounded-full bg-red-100 px-2 py-0.5 font-ui text-xs font-semibold text-danger">Overdue</span>
               ) : (
-                <ReportBadge filled={e.report_filled} />
+                <ReportBadge ev={e} />
               )}
-              <ReportMeter filled={e.report_filled} />
+              <ReportMeter ev={e} />
             </div>
           </Link>
         ))}

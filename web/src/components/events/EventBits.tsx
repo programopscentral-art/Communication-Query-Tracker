@@ -1,16 +1,18 @@
 import {
   DETAIL_FIELDS,
-  REPORT_TOTAL,
   REPORT_STATUS_LABEL,
   REPORT_STATUS_STYLE,
   reportStatus,
+  reportProgress,
+  type ReportRow,
   fmtEventDate,
   isUrl,
 } from "@/lib/events";
 import { formatBatches } from "@/lib/batches";
 
-export function ReportBadge({ filled }: { filled: number | null | undefined }) {
-  const st = reportStatus(filled);
+/** Older events: Report pending / in progress / complete; new events (PB-09): Not submitted / Submitted. */
+export function ReportBadge({ ev }: { ev: ReportRow }) {
+  const st = reportStatus(ev);
   return (
     <span className={`whitespace-nowrap rounded-full px-2 py-0.5 font-ui text-xs font-medium ${REPORT_STATUS_STYLE[st]}`}>
       {REPORT_STATUS_LABEL[st]}
@@ -18,11 +20,13 @@ export function ReportBadge({ filled }: { filled: number | null | undefined }) {
   );
 }
 
-export function ReportMeter({ filled }: { filled: number | null | undefined }) {
-  const n = Math.max(0, Math.min(REPORT_TOTAL, filled ?? 0));
+/** "x/6" key fields (older events) or "x/11" fields (new events). */
+export function ReportMeter({ ev }: { ev: ReportRow }) {
+  const { filled, total: REPORT_TOTAL } = reportProgress(ev);
+  const n = Math.max(0, Math.min(REPORT_TOTAL, filled));
   const pct = Math.round((n / REPORT_TOTAL) * 100);
   return (
-    <div className="flex items-center gap-2" title={`${n} of ${REPORT_TOTAL} key report fields filled`}>
+    <div className="flex items-center gap-2" title={`${n} of ${REPORT_TOTAL} report fields filled`}>
       <div className="h-1.5 w-16 overflow-hidden rounded-full bg-line-soft">
         <div className={`h-full ${n >= REPORT_TOTAL ? "bg-success" : n > 0 ? "bg-info" : "bg-warn"}`} style={{ width: `${pct}%` }} />
       </div>

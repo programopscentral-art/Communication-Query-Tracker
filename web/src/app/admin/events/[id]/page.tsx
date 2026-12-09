@@ -8,7 +8,7 @@ import { ReportBadge, ReportMeter, DetailsCard, EventWhen } from "@/components/e
 import { getActiveBatches } from "@/lib/activeBatches";
 import { EventDetailsForm, EventReportForm, DeleteEventButton, SendReportNowButton } from "@/components/events/EventForms";
 import { loadEventOptions } from "@/lib/eventOptions";
-import { periodLabel, DESCRIPTION_FIELD, REPORT_TOTAL } from "@/lib/events";
+import { periodLabel, DESCRIPTION_FIELD } from "@/lib/events";
 import { fmtIST } from "@/lib/format";
 
 export default async function AdminEvent({
@@ -27,7 +27,7 @@ export default async function AdminEvent({
   if (!ev) notFound();
   const uni = ev.universities as { name: string; code: string } | null;
 
-  const people = [ev.updated_by, ev.report_updated_by, ev.created_by].filter(Boolean) as string[];
+  const people = [ev.updated_by, ev.report_updated_by, ev.created_by, ev.report_submitted_by].filter(Boolean) as string[];
   const [{ data: unis }, options, { data: batches }, { data: users }, { data: settings }] = await Promise.all([
     supabase.from("universities").select("id, name, hidden").order("name"), // hidden ones filtered below (0054)
     canEdit ? loadEventOptions(supabase) : Promise.resolve({} as Record<string, string[]>),
@@ -54,8 +54,11 @@ export default async function AdminEvent({
             <p className="eyebrow mb-1">{uni?.name ?? ev.university_raw ?? "Unlinked"} · <EventWhen date={ev.event_date} end={ev.event_end_date} text={ev.event_date_text} /></p>
             <h1 className="break-words font-display text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">{ev.title}</h1>
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              <ReportBadge filled={ev.report_filled} />
-              <ReportMeter filled={ev.report_filled} />
+              <ReportBadge ev={ev} />
+              <ReportMeter ev={ev} />
+              {ev.report_submitted_at && (
+                <span className="font-ui text-xs text-muted">Submitted {fmtIST(ev.report_submitted_at)} by {name(ev.report_submitted_by)}</span>
+              )}
               {ev.sheet_missing_since && <span className="rounded-full bg-red-100 px-2 py-0.5 font-ui text-xs text-danger">No longer in the sheet</span>}
             </div>
           </div>
@@ -113,7 +116,7 @@ export default async function AdminEvent({
         <h2 className="mb-3 font-ui text-sm font-semibold text-ink">
           Event report <span className="font-normal text-muted">· filled by {uni?.name ?? "the university"}&apos;s staff</span>
         </h2>
-        <EventReportForm event={ev} canEdit={canEdit} />
+        <EventReportForm event={ev} mode={canEdit ? "admin" : "view"} />
         {uni && (
           <p className="mt-2 font-ui text-xs text-muted">
             Staff see this on their board: <Link href={`/u/${uni.code}/events/${ev.id}`} className="text-accent hover:underline">/u/{uni.code}/events</Link>
@@ -122,7 +125,7 @@ export default async function AdminEvent({
       </Reveal>
 
       {/* report reminder via Teams (full admins) */}
-      {canEdit && uni && (ev.report_filled ?? 0) < REPORT_TOTAL && (
+      {canEdit && uni && !ev.report_done && (
         <Reveal delay={0.12} className="mt-8">
           <div className="card p-6">
             <h2 className="font-ui text-sm font-semibold text-ink">Report reminder</h2>

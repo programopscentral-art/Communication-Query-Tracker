@@ -15,7 +15,8 @@ import {
   type EventFormState,
   type EventSyncState,
 } from "@/app/events-actions";
-import { DETAIL_FIELDS, TRACKING_FIELDS, STAFF_REPORT_FIELDS, DESCRIPTION_FIELD, type FieldDef } from "@/lib/events";
+import { DETAIL_FIELDS, TRACKING_FIELDS, STAFF_REPORT_FIELDS, DESCRIPTION_FIELD, isFilled, type FieldDef } from "@/lib/events";
+import { isLinkOrNA, LINK_MESSAGE } from "@/lib/links";
 import { UniversityMultiSelect } from "@/components/UniversityMultiSelect";
 import { BatchMultiSelect } from "@/components/BatchMultiSelect";
 import { LinkInput } from "@/components/LinkInput";
@@ -57,12 +58,12 @@ function Label({ f, children }: { f: { label: string; hint?: string }; children:
   );
 }
 
-function FieldInput({ f, value, options, disabled }: { f: FieldDef; value?: string | null; options?: string[]; disabled?: boolean }) {
+function FieldInput({ f, value, options, disabled, strictLink, linkError }: { f: FieldDef; value?: string | null; options?: string[]; disabled?: boolean; strictLink?: boolean; linkError?: boolean }) {
   if (f.kind === "textarea") {
     return <textarea name={f.key} defaultValue={value ?? ""} rows={3} disabled={disabled} className="filter-input w-full" />;
   }
   if (f.kind === "link") {
-    return <LinkInput name={f.key} defaultValue={value} disabled={disabled} placeholder="https://… or NA" />;
+    return <LinkInput name={f.key} defaultValue={value} disabled={disabled} placeholder="https://… or NA" strict={strictLink} showError={linkError} />;
   }
   const listId = f.kind === "choice" && options?.length ? `opts-${f.key}` : undefined;
   return (
@@ -184,32 +185,107 @@ export function EventDetailsForm({
   );
 }
 
-/** The event report — the university's staff (or a full admin). */
-export function EventReportForm({ event, canEdit }: { event: Vals & { id: string }; canEdit: boolean }) {
+const FILL_TO_SUBMIT = "Fill this to submit";
+
+/** The event report.
+ *  • staff — NEW events only (PB-09, 0068: events.report_submit_required): every field is mandatory ("NA" / "N/A"
+ *    counts) and there are no drafts — the only button is Submit. Missing fields are highlighted ("Fill this to
+ *    submit") and listed at the top. After submit it's locked.
+ *  • legacy — staff on OLDER events: exactly as before (Save anytime, 6 key fields make it complete).
+ *  • admin (full admins): Save anytime, no mandatory rule, also after submit.
+ *  • view: read-only. */
+export function EventReportForm({
+  event,
+  mode,
+  submittedBy,
+}: {
+  event: Vals & { id: string };
+  mode: "staff" | "legacy" | "admin" | "view";
+  submittedBy?: string | null;
+}) {
   const [state, action, pending] = useActionState<EventFormState, FormData>(saveEventReport, {});
+  const [problems, setProblems] = useState<Record<string, string>>({});
+  const submitted = event.report_status === "submitted";
+  const staffLocked = mode === "staff" && submitted;
+  const editable = mode === "admin" || mode === "legacy" || (mode === "staff" && !submitted);
+  const submitFlow = (event as Record<string, unknown>).report_submit_required === true;
+
+  const onSubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const fd = new FormData(e.currentTarget);
+    if (mode === "staff") {
+      const found: Record<string, string> = {};
+      for (const f of STAFF_REPORT_FIELDS) {
+        const v = String(fd.get(f.key) ?? "");
+        if (!isFilled(v)) found[f.key] = FILL_TO_SUBMIT;
+        else if (f.kind === "link" && !isLinkOrNA(v)) found[f.key] = LINK_MESSAGE;
+      }
+      setProblems(found);
+      if (Object.keys(found).length) {
+        const first = e.currentTarget.querySelector<HTMLElement>(`[name="${Object.keys(found)[0]}"]`);
+        first?.focus();
+        return;
+      }
+      if (!window.confirm("Submit this report? After submitting, only the Student Engagement team can change it.")) return;
+    }
+    startTransition(() => action(fd));
+  };
+  // Clear a field's mark as soon as it's filled.
+  const onChange = (e: FormEvent<HTMLFormElement>) => {
+    const t = e.target as HTMLInputElement | HTMLTextAreaElement;
+    if (!t.name || !problems[t.name]) return;
+    const f = STAFF_REPORT_FIELDS.find((x) => x.key === t.name);
+    if (isFilled(t.value) && !(f?.kind === "link" && !isLinkOrNA(t.value))) {
+      setProblems((p) => Object.fromEntries(Object.entries(p).filter(([k]) => k !== t.name)));
+    }
+  };
+  const missingLabels = STAFF_REPORT_FIELDS.filter((f) => problems[f.key]).map((f) => f.label);
+
   return (
-    <form onSubmit={keepValues(action)} className="card space-y-5 p-6 sm:p-8">
+    <form onSubmit={onSubmit} onChange={onChange} noValidate={mode === "staff"} className="card space-y-5 p-6 sm:p-8">
       <input type="hidden" name="id" value={event.id} />
-      <fieldset disabled={!canEdit} className="grid gap-4 sm:grid-cols-2">
+      {submitted && (
+        <p className="rounded-xl border border-green-200 bg-green-50 px-4 py-2.5 font-ui text-sm text-success">
+          ✓ Report submitted{submittedBy ? ` by ${submittedBy}` : ""}.
+          {staffLocked && " It's locked — contact the Student Engagement team to change it."}
+          {mode === "admin" && " You can still edit it as an admin."}
+        </p>
+      )}
+      {missingLabels.length > 0 && (
+        <div role="alert" className="rounded-xl border border-danger/40 bg-red-50 px-4 py-2.5 font-ui text-sm text-danger">
+          <b>Fill these to submit:</b> {missingLabels.join(", ")}
+        </div>
+      )}
+      <fieldset disabled={!editable} className="grid gap-4 sm:grid-cols-2">
         {STAFF_REPORT_FIELDS.map((f) => (
-          <div key={f.key} className={f.kind === "textarea" ? "sm:col-span-2" : ""}>
-            <Label f={f}>
-              <FieldInput f={f} value={event[f.key]} />
+          <div
+            key={f.key}
+            className={`${f.kind === "textarea" ? "sm:col-span-2" : ""} ${problems[f.key] ? "rounded-xl ring-2 ring-danger/60 ring-offset-4 ring-offset-surface" : ""}`}
+          >
+            <Label f={{ ...f, label: mode === "staff" ? `${f.label} *` : f.label }}>
+              <FieldInput f={f} value={event[f.key]} strictLink={mode === "staff"} linkError={problems[f.key] === LINK_MESSAGE} />
             </Label>
+            {problems[f.key] === FILL_TO_SUBMIT && <span className="mt-1 block font-ui text-xs font-semibold text-danger">{FILL_TO_SUBMIT}</span>}
           </div>
         ))}
       </fieldset>
       <Msg state={state} />
-      {canEdit && (
+      {editable && (
         <div className="flex flex-wrap items-center gap-3">
           <button
             disabled={pending}
             className="rounded-full bg-accent px-6 py-2.5 font-ui text-sm font-semibold text-white shadow-[var(--shadow-glow)] transition-all hover:-translate-y-0.5 disabled:opacity-60"
           >
-            {pending ? "Saving…" : "Save report"}
+            {pending ? (mode === "staff" ? "Submitting…" : "Saving…") : mode === "staff" ? "Submit report" : "Save report"}
           </button>
           <span className="font-ui text-xs text-muted">
-            Write <b className="text-ink">NA</b> for anything that doesn&apos;t apply. Save anytime — you can come back and finish it.
+            {mode === "staff" ? (
+              <>Every field is needed — write <b className="text-ink">NA</b> for anything that doesn&apos;t apply. Reports can&apos;t be saved half-way.</>
+            ) : mode === "admin" && submitFlow ? (
+              <>Admin edit: fields can be left empty here.</>
+            ) : (
+              <>Write <b className="text-ink">NA</b> for anything that doesn&apos;t apply. Save anytime — you can come back and finish it.</>
+            )}
           </span>
         </div>
       )}

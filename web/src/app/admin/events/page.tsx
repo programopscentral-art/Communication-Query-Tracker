@@ -166,7 +166,7 @@ export default async function AdminEvents({ searchParams }: { searchParams: Prom
       {/* stats */}
       <RevealGroup className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <StatCard label={`Events · ${scopeLabel}`} value={t.total} tone="ink" />
-        <StatCard label="Reports complete" value={t.complete} tone="green" />
+        <StatCard label="Reports complete" value={t.complete} tone="green" hint="new events: submitted" />
         <StatCard label="In progress" value={t.partial} tone="blue" />
         <StatCard label="Pending" value={t.pending} tone="amber" />
         <StatCard label="Overdue" value={overdueTotal} tone="red" hint={`past ${nudgeSettings.after} days, incomplete`} />
@@ -267,8 +267,8 @@ export default async function AdminEvents({ searchParams }: { searchParams: Prom
                     <td className="px-4 py-3 text-muted">{[e.conducted_by, e.cma_assigned].filter(Boolean).join(" · ") || "—"}</td>
                     <td className="px-4 py-3">
                       <div className="flex flex-col gap-1">
-                        <ReportBadge filled={e.report_filled} />
-                        <ReportMeter filled={e.report_filled} />
+                        <ReportBadge ev={e} />
+                        <ReportMeter ev={e} />
                         {isOverdue(e, cutoff) && <span className="w-fit rounded-full bg-red-100 px-2 py-0.5 font-ui text-[11px] font-semibold text-danger">Overdue</span>}
                       </div>
                     </td>
@@ -300,7 +300,7 @@ export default async function AdminEvents({ searchParams }: { searchParams: Prom
             <div>
               <h2 className="font-ui text-sm font-semibold text-ink">Report reminders</h2>
               <p className="mt-1 max-w-2xl font-ui text-xs text-muted">
-                Every day at 10:00 IST, staff of each university are reminded about reports still incomplete{" "}
+                Every day at 10:00 IST, staff of each university are reminded about reports still incomplete (new events: not yet submitted){" "}
                 <b className="text-ink">{nudgeSettings.after} days</b> after the event, and again (escalated) after{" "}
                 <b className="text-ink">{nudgeSettings.escalate} days</b> — for events in the last {nudgeSettings.lookback} days.
                 Each person gets at most one reminder per stage per event.{" "}

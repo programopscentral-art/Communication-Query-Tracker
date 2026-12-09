@@ -1,10 +1,11 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { istDateISO } from "@/lib/time";
-import { fmtEventDate, REPORT_TOTAL } from "@/lib/events";
+import { fmtEventDate, REPORT_TOTAL, SUBMIT_REPORT_TOTAL } from "@/lib/events";
 
 // Reminders for pending event reports.
-//  • DUE: report_filled < REPORT_TOTAL (6) and the event's last day is ≥ `after` days ago.
+//  • DUE: the report isn't done (events.report_done, 0068: older events = 6 key fields filled, as before;
+//    new events (PB-09) = submitted) and the event's last day is ≥ `after` days ago.
 //  • ESCALATED ("overdue" stage): ≥ `escalate` days ago.
 //  • Only events whose last day is within the last `lookback` days (no backlog spam).
 //  • One row per (event, stage, staff member) in event_nudges — the unique key
@@ -50,6 +51,8 @@ type Ev = {
   title: string;
   event_last_day: string;
   report_filled: number;
+  report_submit_required: boolean;
+  report_fields_filled: number;
   university_id: string;
   universities: { name: string; code: string } | null;
 };
@@ -86,7 +89,9 @@ export function nudgeMessage(stage: "due" | "overdue", staffName: string, e: Ev,
   const when = fmtEventDate(e.event_last_day);
   const link = `${appUrl.replace(/\/$/, "")}/u/${e.universities?.code}/events/${e.id}`;
   const lead = stage === "overdue" ? "⚠️ Overdue: the event report" : "Reminder: the event report";
-  return `Hi ${first}, ${lead} for "${e.title}" (${when}, ${e.universities?.name}) is still pending — ${e.report_filled}/${REPORT_TOTAL} key fields filled. Please complete it on PingBoard: ${link}`;
+  return `Hi ${first}, ${lead} for "${e.title}" (${when}, ${e.universities?.name}) ${e.report_submit_required
+    ? `isn't submitted yet — ${e.report_fields_filled} of ${SUBMIT_REPORT_TOTAL} fields filled. Please fill every field and submit it on PingBoard: ${link}`
+    : `is still pending — ${e.report_filled}/${REPORT_TOTAL} key fields filled. Please complete it on PingBoard: ${link}`}`;
 }
 
 export async function runEventNudges(
@@ -105,8 +110,8 @@ export async function runEventNudges(
   for (let from = 0; ; from += 1000) {
     const { data, error } = await supabase
       .from("events")
-      .select("id, title, event_last_day, report_filled, university_id, universities(name, code)")
-      .lt("report_filled", REPORT_TOTAL)
+      .select("id, title, event_last_day, report_filled, report_submit_required, report_fields_filled, university_id, universities(name, code)")
+      .eq("report_done", false)
       .not("university_id", "is", null)
       .is("sheet_missing_since", null)
       .gte("event_last_day", window.from)

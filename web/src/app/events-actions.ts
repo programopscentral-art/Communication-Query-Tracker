@@ -5,13 +5,13 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { requireAdmin, requireAppUser, requireUniversityAccess, isFullAdmin, READ_ONLY_MESSAGE } from "@/lib/auth";
 import { runEventSync, describeEventSync, recordEventSyncStatus } from "@/lib/eventSync";
-import { DETAIL_FIELDS, TRACKING_FIELDS, STAFF_REPORT_FIELDS, REPORT_TOTAL } from "@/lib/events";
+import { DETAIL_FIELDS, TRACKING_FIELDS, STAFF_REPORT_FIELDS, REPORT_TOTAL, SUBMIT_REPORT_TOTAL, REPORT_FIELD_COLS, isFilled, missingReportFields } from "@/lib/events";
 import { runEventNudges, describeNudges, recordNudgeRun, loadNudgeSettings, eventRecipients } from "@/lib/eventNudges";
 import { batchesFromForm, sameBatches } from "@/lib/batches";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { postToTeams } from "@/lib/teams";
 import { loadTeamsSettings } from "@/lib/teamsSender";
-import { buildEventReportCard, eventWhen, inQuietWindow, isTaggableEmail, scrub } from "@/lib/teamsCard";
+import { buildEventReportCard, eventWhen, inQuietWindow, isTaggableEmail, scrub, reportCardFields } from "@/lib/teamsCard";
 import { reportNowRefusal } from "@/lib/permissions";
 import { isLinkOrNA, sameLink, LINK_MESSAGE } from "@/lib/links";
 
@@ -144,14 +144,20 @@ export async function saveEventReport(_prev: EventFormState, fd: FormData): Prom
   const supabase = await createClient();
   const id = s(fd, "id");
   // Authorize against the event's OWN university (not a URL param).
-  const { data: ev } = await supabase.from("events").select("id, universities(code)").eq("id", id).maybeSingle();
+  const { data: ev } = await supabase.from("events").select("id, report_submit_required, universities(code)").eq("id", id).maybeSingle();
   if (!ev) return err("This event isn't available to you.");
   const code = (ev.universities as unknown as { code: string } | null)?.code;
   if (!code) return err("This event isn't linked to a university yet — ask the Student Engagement team.");
   const access = await requireUniversityAccess(code);
   if (!access.canEdit) return err(READ_ONLY_MESSAGE);
 
-  // PB-10: link fields are checked only when they change; an unchanged link (even an old sheet value
+  // PB-09 (0068), NEW events only (report_submit_required, set by the database): university staff must fill every
+  // field and submit in one go (no drafts); once submitted it's locked for them. Full admins save freely (no
+  // mandatory rule), also after submit. Older events: everyone saves as before. The database enforces all of it.
+  const submitFlow = ev.report_submit_required === true;
+  if (submitFlow && !isFullAdmin(access)) return submitStaffReport(supabase, id, code, fd);
+
+  // Save (as before). PB-10: link fields are checked only when they change; an unchanged link (even an old sheet value
   // like "Diwali event photos") is left out of the save, so it never blocks the report. The database re-checks (0067).
   const linkKeys = STAFF_REPORT_FIELDS.filter((f) => f.kind === "link").map((f) => f.key);
   const { data: cur } = await supabase.from("events").select(linkKeys.join(", ")).eq("id", id).maybeSingle();
@@ -167,12 +173,40 @@ export async function saveEventReport(_prev: EventFormState, fd: FormData): Prom
     }
     patch[f.key] = orNull(v);
   }
-  const { data, error } = await supabase.from("events").update(patch).eq("id", id).select("report_filled");
-  if (error) return err(error.code === "PB032" ? error.message : `Couldn't save the report: ${error.message}`);
+  const { data, error } = await supabase.from("events").update(patch).eq("id", id).select("report_filled, report_fields_filled");
+  if (error) return err(["PB032", "PB033", "PB034"].includes(error.code) ? error.message : `Couldn't save the report: ${error.message}`);
   if (!data?.length) return err("You can't update this event's report.");
   revalidateEvents(code);
+  if (submitFlow) return ok(`Report saved (${data[0].report_fields_filled as number} of ${SUBMIT_REPORT_TOTAL} fields filled).`);
   const filled = data[0].report_filled as number;
   return ok(filled >= REPORT_TOTAL ? "Report saved — complete ✓" : `Report saved (${filled}/${REPORT_TOTAL} key fields filled).`);
+}
+
+/** Staff Submit (PB-09): every field filled ("NA" / "N/A" counts), every link valid, then submitted + locked. */
+async function submitStaffReport(supabase: Awaited<ReturnType<typeof createClient>>, id: string, code: string, fd: FormData): Promise<EventFormState> {
+  const { data: cur } = await supabase.from("events").select("report_status").eq("id", id).maybeSingle();
+  if (!cur) return err("This event isn't available to you.");
+  if (cur.report_status === "submitted") {
+    return err("This report has been submitted and is locked. Contact the Student Engagement team to change it.");
+  }
+  const patch: Record<string, unknown> = { report_status: "submitted" };
+  const missing: string[] = [];
+  for (const f of STAFF_REPORT_FIELDS) {
+    const v = s(fd, f.key);
+    if (!isFilled(v)) { missing.push(f.label); continue; }
+    if (f.kind === "link" && !isLinkOrNA(v)) return err(`${f.label}: ${LINK_MESSAGE}`);
+    patch[f.key] = v;
+  }
+  if (missing.length) return err(`Fill every field to submit the report. Missing: ${missing.join(", ")}`);
+
+  const { data, error } = await supabase.from("events").update(patch).eq("id", id).select("id");
+  if (error) {
+    if (["PB032", "PB033", "PB034"].includes(error.code)) return err(error.message);
+    return err(`Couldn't submit the report: ${error.message}`);
+  }
+  if (!data?.length) return err("You can't update this event's report.");
+  revalidateEvents(code);
+  return ok("Report submitted ✓ It's now locked — contact the Student Engagement team if something needs changing.");
 }
 
 // ── Delete (full admin) ──────────────────────────────────────────────────────
@@ -244,17 +278,19 @@ export async function sendEventReportNow(_prev: EventFormState, fd: FormData): P
   if (!/^[0-9a-f-]{36}$/i.test(id)) return err("Unknown event.");
   const { data: ev } = await supabase
     .from("events")
-    .select("id, title, event_date, event_end_date, event_date_text, report_filled, university_id, universities(id, name, code)")
+    .select(`id, title, event_date, event_end_date, event_date_text, report_filled, report_submit_required, report_fields_filled, report_done, ${REPORT_FIELD_COLS}, university_id, universities(id, name, code)`)
     .eq("id", id)
     .maybeSingle();
   const e = ev as unknown as {
     id: string; title: string | null; event_date: string | null; event_end_date: string | null; event_date_text: string | null;
-    report_filled: number; university_id: string | null; universities: { id: string; name: string; code: string } | null;
-  } | null;
+    report_filled: number; report_submit_required: boolean; report_fields_filled: number; report_done: boolean; university_id: string | null; universities: { id: string; name: string; code: string } | null;
+  } & Record<string, unknown> | null;
   if (!e) return err("Event not found.");
   const uni = e.universities;
   if (!uni) return err("This event isn't linked to a university, so there's no channel to post to.");
-  if (e.report_filled >= REPORT_TOTAL) return err("This event's report is already complete — no reminder needed.");
+  if (e.report_done) {
+    return err(e.report_submit_required ? "This event's report is already submitted — no reminder needed." : "This event's report is already complete — no reminder needed.");
+  }
 
   const admin = createAdminClient();
   const t = await loadTeamsSettings(admin);
@@ -275,7 +311,8 @@ export async function sendEventReportNow(_prev: EventFormState, fd: FormData): P
     url as string,
     buildEventReportCard({
       stage: "manual", university: uni.name, universityCode: uni.code, eventId: e.id, title: e.title, when: eventWhen(e),
-      filled: e.report_filled, tagged: tagged.map((p) => ({ name: p.name, email: p.email! })), notTagged,
+      ...reportCardFields(e),
+      tagged: tagged.map((p) => ({ name: p.name, email: p.email! })), notTagged,
     }),
   );
   const message = scrub(res.message, 300);

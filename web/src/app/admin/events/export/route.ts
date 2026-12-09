@@ -2,7 +2,8 @@ import * as XLSX from "xlsx";
 import { requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { applyEventFilters, loadOverdueCutoff } from "@/lib/eventQueries";
-import { fmtEventDate, periodLabel, reportStatus, REPORT_STATUS_LABEL, REPORT_TOTAL } from "@/lib/events";
+import { fmtEventDate, periodLabel, reportStatus, REPORT_STATUS_LABEL, REPORT_TOTAL, SUBMIT_REPORT_TOTAL, type ReportRow } from "@/lib/events";
+import { fmtIST } from "@/lib/format";
 import { ALL_BATCHES } from "@/lib/batches";
 
 // Export the Event Reports list (current filters) as Excel or CSV — same column
@@ -18,7 +19,7 @@ type Row = Record<string, unknown> & {
   universities: { name: string; code: string } | null;
 };
 
-const COLUMNS: { header: string; width: number; get: (r: Row, appUrl: string) => string }[] = [
+const COLUMNS: { header: string; width: number; get: (r: Row, appUrl: string, names: Map<string, string>) => string }[] = [
   { header: "Unique Key", width: 10, get: (r) => r.sheet_key ?? r.sheet_seen?.sheet_key_raw ?? "" },
   { header: "Event Date", width: 14, get: (r) => (r.event_date_text as string) ?? fmtEventDate(r.event_date as string) },
   { header: "Campus / University Name", width: 18, get: (r) => r.universities?.name ?? (r.university_raw as string) ?? "" },
@@ -45,12 +46,17 @@ const COLUMNS: { header: string; width: number; get: (r: Row, appUrl: string) =>
   { header: "Loaded to zoho", width: 12, get: (r) => str(r.zoho_status) },
   { header: "Reviewer comments", width: 30, get: (r) => str(r.admin_comments) },
   { header: "Month", width: 10, get: (r) => periodLabel(r.period as string) },
-  { header: "Report status", width: 16, get: (r) => REPORT_STATUS_LABEL[reportStatus(r.report_filled as number)] },
+  // Older events: Report pending / in progress / complete (as before); new events (PB-09, 0068): Not submitted / Submitted
+  { header: "Report status", width: 16, get: (r) => REPORT_STATUS_LABEL[reportStatus(r as ReportRow)] },
   { header: `Report fields filled (of ${REPORT_TOTAL})`, width: 12, get: (r) => String(r.report_filled ?? 0) },
   { header: "Source", width: 22, get: (r) => (r.origin === "sheet" ? `Sheet · ${r.source_tab} row ${r.source_row}` : "Added in PingBoard") },
   { header: "PingBoard link", width: 40, get: (r, app) => `${app}/admin/events/${r.id}` },
-  // 0036 — always the LAST column; empty when not set
+  // 0036 — empty when not set (new columns are only ever appended after it)
   { header: "Batch", width: 16, get: (r) => batchCell(r.batches as string[] | null) },
+  // 0068 (PB-09) — appended at the end so no earlier column moves; empty for older events
+  { header: `All report fields filled (of ${SUBMIT_REPORT_TOTAL})`, width: 12, get: (r) => (r.report_submit_required ? String(r.report_fields_filled ?? 0) : "") },
+  { header: "Submitted at", width: 20, get: (r) => (r.report_submitted_at ? fmtIST(r.report_submitted_at as string) : "") },
+  { header: "Submitted by", width: 20, get: (r, _a, names) => (r.report_submitted_by ? names.get(r.report_submitted_by as string) ?? "" : "") },
 ];
 
 /** "All" · "2025, 2026" · "" (same words a sheet cell would use). */
@@ -109,7 +115,14 @@ export async function GET(req: Request) {
   }
 
   const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? url.origin).replace(/\/$/, "");
-  const table = [COLUMNS.map((c) => c.header), ...rows.map((r) => COLUMNS.map((c) => c.get(r, appUrl)))];
+  // Who submitted each report (names of the people, read once).
+  const submitters = [...new Set(rows.map((r) => r.report_submitted_by as string | null).filter((x): x is string => !!x))];
+  const names = new Map<string, string>();
+  for (let i = 0; i < submitters.length; i += 200) {
+    const { data } = await supabase.from("app_users").select("id, full_name, email").in("id", submitters.slice(i, i + 200));
+    for (const u of data ?? []) names.set(u.id as string, (u.full_name as string | null) ?? (u.email as string | null) ?? "");
+  }
+  const table = [COLUMNS.map((c) => c.header), ...rows.map((r) => COLUMNS.map((c) => c.get(r, appUrl, names)))];
   const stamp = [filters.month === "all" ? "all-months" : filters.month, uniCode, filters.status, filters.zoho && `zoho-${filters.zoho}`]
     .filter(Boolean)
     .join("_");

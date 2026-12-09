@@ -2,7 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { waConfig, sendTemplate, WaError, type WaConfig } from "@/lib/whatsapp";
 import { reminderParams, eventParams, type ReminderInput } from "@/lib/whatsappMessages";
-import { fmtEventDate, REPORT_TOTAL } from "@/lib/events";
+import { fmtEventDate } from "@/lib/events";
 
 // Drains due WhatsApp work. Called every minute by pg_cron (only when something
 // is due — see 0031) via /api/cron/send-whatsapp, with the service-role client.
@@ -162,7 +162,7 @@ export async function runWhatsAppSender(supabase: DB, cfg: WaConfig = waConfig()
     if (nIds.length) {
       const { data: rows, error: re } = await supabase
         .from("event_nudges")
-        .select("id, attempts, whatsapp_e164, boas(name, whatsapp_e164, active), events(id, title, event_date, event_end_date, event_date_text, report_filled, universities(name, code))")
+        .select("id, attempts, whatsapp_e164, boas(name, whatsapp_e164, active), events(id, title, event_date, event_end_date, event_date_text, report_done, universities(name, code))")
         .in("id", nIds);
       if (re) {
         await supabase.from("event_nudges").update({ status: "queued", claimed_at: null }).in("id", nIds);
@@ -173,7 +173,7 @@ export async function runWhatsAppSender(supabase: DB, cfg: WaConfig = waConfig()
         boas: { name: string; whatsapp_e164: string | null; active: boolean } | null;
         events: {
           id: string; title: string | null; event_date: string | null; event_end_date: string | null; event_date_text: string | null;
-          report_filled: number; universities: { name: string; code: string } | null;
+          report_done: boolean; universities: { name: string; code: string } | null;
         } | null;
       };
       const update = (id: number, patch: Record<string, unknown>) => supabase.from("event_nudges").update(patch).eq("id", id);
@@ -188,7 +188,7 @@ export async function runWhatsAppSender(supabase: DB, cfg: WaConfig = waConfig()
         }
         const e = n.events;
         if (!e || !e.universities) return skip(n.id, "Event no longer exists");
-        if (e.report_filled >= REPORT_TOTAL) return skip(n.id, "Report already complete");
+        if (e.report_done) return skip(n.id, "Report already complete"); // 0068: done = 6 key fields (older) / submitted (new)
         if (!n.boas?.active) return skip(n.id, "Staff member is inactive");
         const to = n.boas.whatsapp_e164 || n.whatsapp_e164;
         if (!to) return skip(n.id, "No WhatsApp number on the staff record");

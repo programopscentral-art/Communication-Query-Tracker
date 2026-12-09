@@ -41,27 +41,66 @@ export const REPORT_FIELDS: FieldDef[] = [
 export const DESCRIPTION_FIELD: FieldDef = REPORT_FIELDS.find((f) => f.key === "description")!;
 export const STAFF_REPORT_FIELDS: FieldDef[] = REPORT_FIELDS.filter((f) => f.key !== "description");
 
-/** The 6 fields that make a report "complete" (mirrors events.report_filled — migration 0033). */
+/** OLDER events (no Submit step): the 6 fields that make a report "complete" (mirrors events.report_filled — 0033). */
 export const REQUIRED_REPORT_KEYS = [
   "registrations", "participants", "feedback", "highlights", "improvements", "photos_link",
 ] as const;
-export const REPORT_TOTAL = REQUIRED_REPORT_KEYS.length;
+export const REPORT_TOTAL = REQUIRED_REPORT_KEYS.length; // 6
 
-export type ReportStatus = "pending" | "partial" | "complete";
-export function reportStatus(filled: number | null | undefined): ReportStatus {
-  const n = filled ?? 0;
+/** NEW events (PB-09, 0068 — events.report_submit_required, set by the database: dated 9 Dec 2026 or later, or added
+ *  from then on): all 11 staff report fields are mandatory for university staff ("NA" / "N/A" counts as filled),
+ *  then Submit. Done = submitted (events.report_done). Mirrors events.report_fields_filled (0–11). */
+export const SUBMIT_REPORT_TOTAL = STAFF_REPORT_FIELDS.length; // 11
+
+export const isFilled = (v: unknown) => typeof v === "string" ? v.trim() !== "" : v != null && String(v).trim() !== "";
+
+/** The report fields still empty, in form order (same labels as the form and the database's list). */
+export function missingReportFields(row: Record<string, unknown>): FieldDef[] {
+  return STAFF_REPORT_FIELDS.filter((f) => !isFilled(row[f.key]));
+}
+
+/** The report columns to select when a reminder needs the missing fields' names. */
+export const REPORT_FIELD_COLS = STAFF_REPORT_FIELDS.map((f) => f.key).join(", ");
+
+/** The report columns every badge / meter / reminder needs to tell the two kinds of event apart. */
+export type ReportRow = {
+  report_submit_required?: boolean | null;
+  report_status?: string | null;
+  report_filled?: number | null;
+  report_fields_filled?: number | null;
+};
+export const usesSubmit = (r: ReportRow) => r.report_submit_required === true;
+
+/** Older events: pending / partial / complete by the 6 key fields (as before). New events: Not submitted / Submitted
+ *  (PB-06 can add approval states later). */
+export type ReportStatus = "pending" | "partial" | "complete" | "not_submitted" | "submitted";
+export function reportStatus(r: ReportRow): ReportStatus {
+  if (usesSubmit(r)) return r.report_status === "submitted" ? "submitted" : "not_submitted";
+  const n = r.report_filled ?? 0;
   return n <= 0 ? "pending" : n >= REPORT_TOTAL ? "complete" : "partial";
+}
+/** "x of N": older events count the 6 key fields, new events all 11. */
+export function reportProgress(r: ReportRow): { filled: number; total: number } {
+  return usesSubmit(r)
+    ? { filled: r.report_fields_filled ?? 0, total: SUBMIT_REPORT_TOTAL }
+    : { filled: r.report_filled ?? 0, total: REPORT_TOTAL };
 }
 export const REPORT_STATUS_LABEL: Record<ReportStatus, string> = {
   pending: "Report pending",
   partial: "Report in progress",
   complete: "Report complete",
+  not_submitted: "Not submitted",
+  submitted: "Submitted",
 };
 export const REPORT_STATUS_STYLE: Record<ReportStatus, string> = {
   pending: "bg-amber-100 text-amber-800",
   partial: "bg-blue-100 text-blue-800",
   complete: "bg-green-100 text-green-800",
+  not_submitted: "bg-amber-100 text-amber-800",
+  submitted: "bg-green-100 text-green-800",
 };
+/** Columns to select for ReportBadge / ReportMeter. */
+export const REPORT_STATE_COLS = "report_submit_required, report_status, report_filled, report_fields_filled, report_done";
 
 /** "2025-10-01" → "Oct 2025". */
 export function periodLabel(period: string | null | undefined): string {

@@ -23,6 +23,8 @@ export type Changes = {
   post_group?: PostGroupChange;
   // 0065 (PB-05): a channel ticked / unticked on a multi-channel post
   channel_tick?: { channel?: string; done?: boolean; done_count?: number; total?: number };
+  // 0068 (PB-09): an event report submitted by university staff (who / when = the entry's actor / time)
+  event_report?: { change?: string; title?: string; university?: string; university_id?: string; filled?: number; total?: number };
 };
 
 export type PostGroupChange = {
@@ -144,6 +146,12 @@ export function describeChange(changes: Changes | null): string[] {
     const c = changes.channel_tick;
     const n = c.total ? ` (${c.done_count ?? 0} of ${c.total})` : "";
     return [c.done ? `☑️ Ticked ${c.channel ?? "a channel"} as done${n}` : `⬜ Unticked ${c.channel ?? "a channel"}${n}`];
+  }
+  if (changes.event_report) {
+    const r = changes.event_report;
+    const t = (r.title ?? "").replace(/\s+/g, " ").trim();
+    const title = t ? ` “${t.length > 50 ? `${t.slice(0, 49)}…` : t}”` : "";
+    return [`📝 Report submitted${title}${r.university ? ` — ${r.university}` : ""}${r.total ? ` (${r.filled ?? 0} of ${r.total} fields)` : ""}`];
   }
   if (changes.university) {
     const u = changes.university;

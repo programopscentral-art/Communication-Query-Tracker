@@ -5,7 +5,7 @@
 import { ALLOWED_DOMAIN } from "@/lib/constants";
 import { formatBatches } from "@/lib/batches";
 import { APP_URL, fmtShortIST } from "@/lib/whatsappMessages";
-import { fmtEventDate, REPORT_TOTAL } from "@/lib/events";
+import { fmtEventDate, REPORT_TOTAL, SUBMIT_REPORT_TOTAL, missingReportFields } from "@/lib/events";
 
 // ── Webhook URL ──────────────────────────────────────────────────────────────
 // Must match set_teams_webhook() in migration 0037 (the database re-checks it).
@@ -242,18 +242,35 @@ export type EventCardInput = {
   eventId: string;
   title: string | null;
   when: string;
+  /** NEW events (PB-09, 0068 — report_submit_required): x of 11 + the missing fields; older events: x of 6 key fields. */
+  submitFlow?: boolean;
   filled: number;
+  /** PB-09: the report fields still empty (labels), in form order (new events only). */
+  missing?: string[];
   tagged: CardPerson[];
   notTagged: string[];
 };
+
+/** The card's report part for an event row: older events → 6 key fields (as before); new events → 11 + missing. */
+export function reportCardFields(e: { report_submit_required?: boolean | null; report_filled?: number | null; report_fields_filled?: number | null } & Record<string, unknown>) {
+  return e.report_submit_required
+    ? { submitFlow: true, filled: e.report_fields_filled ?? 0, missing: missingReportFields(e).map((f) => f.label) }
+    : { submitFlow: false, filled: e.report_filled ?? 0, missing: [] as string[] };
+}
 
 /** ONE card per event per stage, @mentioning everyone that stage reminds, with "Open report". */
 export function buildEventReportCard(d: EventCardInput) {
   const m = mentions(d.tagged);
   const title = plainText(d.title ?? "") || "Event";
-  const heading =
-    d.stage === "overdue" ? "⚠️ Overdue: event report still pending" : d.stage === "manual" ? "📝 Event report reminder" : "📝 Event report pending";
-  const ask = `the report for this event is still pending — ${d.filled}/${REPORT_TOTAL} key fields filled. Please complete it in PingBoard.`;
+  const missing = d.missing ?? [];
+  const heading = d.submitFlow
+    ? d.stage === "overdue" ? "⚠️ Overdue: event report not submitted" : d.stage === "manual" ? "📝 Event report reminder" : "📝 Event report not submitted"
+    : d.stage === "overdue" ? "⚠️ Overdue: event report still pending" : d.stage === "manual" ? "📝 Event report reminder" : "📝 Event report pending";
+  const ask = !d.submitFlow
+    ? `the report for this event is still pending — ${d.filled}/${REPORT_TOTAL} key fields filled. Please complete it in PingBoard.`
+    : missing.length
+      ? `the report for this event isn't submitted yet — ${d.filled} of ${SUBMIT_REPORT_TOTAL} fields filled. Please fill every field (NA if it doesn't apply) and submit it in PingBoard.`
+      : `every field of this event's report is filled, but it isn't submitted yet. Please press Submit in PingBoard.`;
   const body: unknown[] = [
     { type: "TextBlock", text: heading, weight: "Bolder", size: "Medium", wrap: true },
     { type: "TextBlock", text: `${title} · ${d.when || "date not set"} · ${d.university}`, isSubtle: true, spacing: "None", wrap: true },
@@ -266,10 +283,13 @@ export function buildEventReportCard(d: EventCardInput) {
         { title: "University", value: d.university },
         { title: "Event", value: title },
         { title: "Date", value: d.when || "—" },
-        { title: "Report", value: `${d.filled}/${REPORT_TOTAL} key fields filled` },
+        { title: "Report", value: d.submitFlow ? `${d.filled} of ${SUBMIT_REPORT_TOTAL} fields filled · not submitted` : `${d.filled}/${REPORT_TOTAL} key fields filled` },
       ],
     },
   ];
+  if (d.submitFlow && missing.length) {
+    body.push({ type: "TextBlock", text: `Missing: ${missing.map((x) => plainText(x)).join(", ")}`, wrap: true, spacing: "Small" });
+  }
   if (d.stage === "manual") body.push({ type: "TextBlock", text: "Sent manually from PingBoard (Send now).", isSubtle: true, size: "Small", wrap: true });
   if (d.notTagged.length) {
     body.push({

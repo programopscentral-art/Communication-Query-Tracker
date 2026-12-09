@@ -32,7 +32,7 @@ export default async function UniversityHistory({ params }: { params: Promise<{ 
     : { data: [] };
   const actByBoa = new Map((acts ?? []).map((a) => [a.boa_id as string, a]));
 
-  const [{ data: postTimeline }, { data: groupTimeline }] = await Promise.all([
+  const [{ data: postTimeline }, { data: groupTimeline }, { data: reportTimeline }] = await Promise.all([
     supabase
       .from("v_recent_activity")
       .select("*")
@@ -46,8 +46,15 @@ export default async function UniversityHistory({ params }: { params: Promise<{ 
       .contains("changes", { post_group: { university_ids: [uni.university_id] } })
       .order("created_at", { ascending: false })
       .limit(30),
+    // 0068 (PB-09): "Report submitted" entries for this university's events.
+    supabase
+      .from("v_recent_activity")
+      .select("*")
+      .contains("changes", { event_report: { university_id: uni.university_id } })
+      .order("created_at", { ascending: false })
+      .limit(30),
   ]);
-  const timeline = [...(postTimeline ?? []), ...(groupTimeline ?? [])]
+  const timeline = [...(postTimeline ?? []), ...(groupTimeline ?? []), ...(reportTimeline ?? [])]
     .sort((a, b) => Date.parse(b.created_at as string) - Date.parse(a.created_at as string))
     .slice(0, 30);
 
