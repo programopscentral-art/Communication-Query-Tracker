@@ -8,6 +8,7 @@ import { UniversityMultiSelect } from "@/components/UniversityMultiSelect";
 import { BatchMultiSelect } from "@/components/BatchMultiSelect";
 import { ChannelMultiSelect } from "@/components/ChannelMultiSelect";
 import { MessageField } from "@/components/MessageField";
+import { LinkInput } from "@/components/LinkInput";
 
 async function refOpts(supabase: Awaited<ReturnType<typeof createClient>>, table: string): Promise<Opt[]> {
   // Batches hidden on Admin → Lists (0054) are left out of the picker.
@@ -82,7 +83,7 @@ export default async function Compose() {
 
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Poster Drive link (or NA)">
-              <input name="poster_drive_link" placeholder="https://drive.google.com/… or NA" className="filter-input w-full" />
+              <LinkInput name="poster_drive_link" placeholder="https://drive.google.com/… or NA" />
             </Field>
             <Field label="Publish At (IST)"><input type="datetime-local" name="publish_at" className="filter-input w-full" /></Field>
           </div>

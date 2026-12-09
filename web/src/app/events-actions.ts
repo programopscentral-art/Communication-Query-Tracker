@@ -13,6 +13,7 @@ import { postToTeams } from "@/lib/teams";
 import { loadTeamsSettings } from "@/lib/teamsSender";
 import { buildEventReportCard, eventWhen, inQuietWindow, isTaggableEmail, scrub } from "@/lib/teamsCard";
 import { reportNowRefusal } from "@/lib/permissions";
+import { isLinkOrNA, sameLink, LINK_MESSAGE } from "@/lib/links";
 
 // Event Reports actions. All return a message state (useActionState) instead of
 // throwing, so problems show inline — never the error page.
@@ -150,11 +151,24 @@ export async function saveEventReport(_prev: EventFormState, fd: FormData): Prom
   const access = await requireUniversityAccess(code);
   if (!access.canEdit) return err(READ_ONLY_MESSAGE);
 
+  // PB-10: link fields are checked only when they change; an unchanged link (even an old sheet value
+  // like "Diwali event photos") is left out of the save, so it never blocks the report. The database re-checks (0067).
+  const linkKeys = STAFF_REPORT_FIELDS.filter((f) => f.kind === "link").map((f) => f.key);
+  const { data: cur } = await supabase.from("events").select(linkKeys.join(", ")).eq("id", id).maybeSingle();
+  const curLinks = (cur ?? {}) as unknown as Record<string, string | null>;
+
   const patch: Record<string, unknown> = {};
   // The description is the admin's (read-only here), so it's never part of the staff save.
-  for (const f of STAFF_REPORT_FIELDS) patch[f.key] = orNull(s(fd, f.key));
+  for (const f of STAFF_REPORT_FIELDS) {
+    const v = s(fd, f.key);
+    if (f.kind === "link") {
+      if (sameLink(v, curLinks[f.key])) continue;
+      if (!isLinkOrNA(v)) return err(`${f.label}: ${LINK_MESSAGE}`);
+    }
+    patch[f.key] = orNull(v);
+  }
   const { data, error } = await supabase.from("events").update(patch).eq("id", id).select("report_filled");
-  if (error) return err(`Couldn't save the report: ${error.message}`);
+  if (error) return err(error.code === "PB032" ? error.message : `Couldn't save the report: ${error.message}`);
   if (!data?.length) return err("You can't update this event's report.");
   revalidateEvents(code);
   const filled = data[0].report_filled as number;

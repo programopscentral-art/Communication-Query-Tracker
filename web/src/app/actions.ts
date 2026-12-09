@@ -11,6 +11,7 @@ import { runSheetSync, describeSync, recordSyncStatus } from "@/lib/sheetSync";
 import { toE164 } from "@/lib/format";
 import { batchesFromForm } from "@/lib/batches";
 import { lockReason, isLockError } from "@/lib/postLock";
+import { isLinkOrNA, LINK_MESSAGE } from "@/lib/links";
 import { channelsFromForm, firstMissingChannel, tickToPublishMessage, CHANNEL_JOIN } from "@/lib/channels";
 
 const s = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
@@ -664,6 +665,9 @@ export async function createTaskEntry(formData: FormData) {
   const channel = channels ? channels.join(CHANNEL_JOIN) : null;
   const content_type = s(formData, "content_type") || null;
   const message = s(formData, "message_content") || null;
+  // PB-10: the poster link stays optional, but a value must be NA / N/A or a http(s) link (the database re-checks, 0067).
+  const poster = s(formData, "poster_drive_link");
+  if (!isLinkOrNA(poster)) throw new Error(`Poster Drive link: ${LINK_MESSAGE}`);
 
   const base = {
     origin: "ui",
@@ -684,7 +688,7 @@ export async function createTaskEntry(formData: FormData) {
     content_type,
     target_audience: s(formData, "target_audience") || null,
     message_content: message,
-    poster_drive_link: s(formData, "poster_drive_link") || null,
+    poster_drive_link: poster || null,
     publish_at,
     special_instructions: s(formData, "special_instructions") || null,
     batches: batchesFromForm(formData.getAll("batches")), // same batches for every university

@@ -18,6 +18,7 @@ import {
 import { DETAIL_FIELDS, TRACKING_FIELDS, STAFF_REPORT_FIELDS, DESCRIPTION_FIELD, type FieldDef } from "@/lib/events";
 import { UniversityMultiSelect } from "@/components/UniversityMultiSelect";
 import { BatchMultiSelect } from "@/components/BatchMultiSelect";
+import { LinkInput } from "@/components/LinkInput";
 
 type Opt = { value: string; label: string };
 type Vals = Record<string, string | null | undefined>;
@@ -60,6 +61,9 @@ function FieldInput({ f, value, options, disabled }: { f: FieldDef; value?: stri
   if (f.kind === "textarea") {
     return <textarea name={f.key} defaultValue={value ?? ""} rows={3} disabled={disabled} className="filter-input w-full" />;
   }
+  if (f.kind === "link") {
+    return <LinkInput name={f.key} defaultValue={value} disabled={disabled} placeholder="https://… or NA" />;
+  }
   const listId = f.kind === "choice" && options?.length ? `opts-${f.key}` : undefined;
   return (
     <>
@@ -68,7 +72,7 @@ function FieldInput({ f, value, options, disabled }: { f: FieldDef; value?: stri
         defaultValue={value ?? ""}
         list={listId}
         disabled={disabled}
-        placeholder={f.kind === "link" ? "https://… or NA" : f.hint ?? ""}
+        placeholder={f.hint ?? ""}
         className="filter-input w-full"
       />
       {listId && (
