@@ -60,11 +60,19 @@ export default async function AdminHome() {
           <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-ink">
             Communication Command Center
           </h1>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-4">
             <Link href="/admin/announcements" className="font-ui text-sm font-semibold text-accent hover:underline">
               Announcement bar →
             </Link>
             <p className="font-ui text-sm text-muted">{list.length} universities · live</p>
+            <div className="flex items-center gap-2">
+              <a href="/admin/overview/export?format=xlsx" className="rounded-full border border-line px-3.5 py-2 font-ui text-xs font-semibold text-ink hover:border-accent hover:text-accent">
+                ⬇ Excel
+              </a>
+              <a href="/admin/overview/export?format=csv" className="rounded-full border border-line px-3.5 py-2 font-ui text-xs font-semibold text-ink hover:border-accent hover:text-accent">
+                ⬇ CSV
+              </a>
+            </div>
           </div>
         </div>
       </Reveal>
