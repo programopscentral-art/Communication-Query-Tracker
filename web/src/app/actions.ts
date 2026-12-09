@@ -9,7 +9,7 @@ import { adminEmailProblem } from "@/lib/adminEmail";
 import { runSheetSync, describeSync, recordSyncStatus } from "@/lib/sheetSync";
 import { toE164, utcToIstLocalInput } from "@/lib/format";
 import { batchesFromForm, sameBatches } from "@/lib/batches";
-import { lockReason, isLockError } from "@/lib/postLock";
+import { lockReason, isLockError, isTooSoon } from "@/lib/postLock";
 
 const s = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 
@@ -150,11 +150,15 @@ export async function updateTaskFull(formData: FormData) {
   if (publishInput !== utcToIstLocalInput(current.publish_at as string | null)) patch.publish_at = istLocalToUTC(publishInput || null);
   const batches = batchesFromForm(formData.getAll("batches"));
   if (!sameBatches(batches, current.batches as string[] | null)) patch.batches = batches;
+  // 0064: a NEW publish time must be at least 30 minutes away (the database refuses it too).
+  const soon = `/u/${code}/task/${id}/edit?error=publish_soon`;
+  if (patch.publish_at && isTooSoon(patch.publish_at as string)) redirect(soon);
 
   if (Object.keys(patch).length) {
     const { error } = await supabase.from("tasks").update(patch).eq("id", id);
     if (error) {
       if (isLockError(error)) redirect(postPage); // locked in the meantime — the post page says why
+      if (error.code === "22023") redirect(soon);
       throw new Error(error.message);
     }
   }

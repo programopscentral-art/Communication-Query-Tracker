@@ -9,13 +9,13 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { requireAdmin, isFullAdmin, READ_ONLY_MESSAGE } from "@/lib/auth";
 import { batchesFromForm } from "@/lib/batches";
-import { GROUP_TEXT_FIELDS, buildGroupPatch, isPastPublish, tabFor, type GroupFormValues } from "@/lib/myPosts";
+import { GROUP_TEXT_FIELDS, buildGroupPatch, tabFor, type GroupFormValues } from "@/lib/myPosts";
+import { isTooSoon, PUBLISH_TOO_SOON } from "@/lib/postLock";
 
 export type GroupEditState = { error?: string };
 export type GroupDeleteResult = { tone: "success" | "error"; title: string; detail?: string };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const PAST = "Publish time can't be in the past. Pick a time from now on.";
 
 function dbMessage(e: { code?: string; message?: string }, what: string): string {
   if (e.code === "42501") return READ_ONLY_MESSAGE;
@@ -46,7 +46,7 @@ export async function editPostGroup(_prev: GroupEditState, fd: FormData): Promis
 
   const patch = buildGroupPatch(orig, formValues(fd));
   if (Object.keys(patch).length === 0) return { error: "Nothing changed — edit a field first." };
-  if (isPastPublish(patch.publish_at)) return { error: PAST };
+  if (isTooSoon(patch.publish_at)) return { error: PUBLISH_TOO_SOON }; // 0064: the database refuses it too
 
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("edit_post_group", { p_group: group, p_patch: patch });

@@ -8,7 +8,8 @@ import { Reveal } from "@/components/ui/Reveal";
 import { DynamicSelect, type Opt } from "@/components/DynamicSelect";
 import { MessageField } from "@/components/MessageField";
 import { BatchMultiSelect } from "@/components/BatchMultiSelect";
-import { lockReason } from "@/lib/postLock";
+import { lockReason, PUBLISH_TOO_SOON } from "@/lib/postLock";
+import { PublishAtInput } from "@/components/PublishAtInput";
 
 async function refOpts(supabase: Awaited<ReturnType<typeof createClient>>, table: string, keep: string[] = []): Promise<Opt[]> {
   // Hidden batches (Admin → Lists, 0054) are left out — except ones this post already has.
@@ -18,8 +19,11 @@ async function refOpts(supabase: Awaited<ReturnType<typeof createClient>>, table
     .map((r) => ({ value: r.value as string, label: r.value as string }));
 }
 
-export default async function EditTask({ params }: { params: Promise<{ code: string; id: string }> }) {
+export default async function EditTask({ params, searchParams }: {
+  params: Promise<{ code: string; id: string }>; searchParams: Promise<{ error?: string }>;
+}) {
   const { code, id } = await params;
+  const { error: formError } = await searchParams;
   // full admins only — BOAs are redirected; read-only admins go back to the task
   if (!isFullAdmin(await requireAdmin())) redirect(`/u/${code}/task/${id}`);
   const supabase = await createClient();
@@ -68,6 +72,11 @@ export default async function EditTask({ params }: { params: Promise<{ code: str
         <form action={updateTaskFull} className="card space-y-5 p-6 sm:p-8">
           <input type="hidden" name="task_id" value={task.id} />
           <input type="hidden" name="code" value={code} />
+          {formError === "publish_soon" && (
+            <p role="alert" className="rounded-xl border border-danger/40 bg-red-50 px-4 py-2.5 font-ui text-sm text-danger">
+              {PUBLISH_TOO_SOON} Nothing was saved.
+            </p>
+          )}
 
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Team"><DynamicSelect name="team" kind="team" options={team} defaultValue={task.team ?? ""} /></Field>
@@ -92,7 +101,7 @@ export default async function EditTask({ params }: { params: Promise<{ code: str
               <input name="poster_drive_link" defaultValue={task.poster_drive_link ?? ""} className="filter-input w-full" />
             </Field>
             <Field label="Publish At (IST)">
-              <input type="datetime-local" name="publish_at" defaultValue={utcToIstLocalInput(task.publish_at)} className="filter-input w-full" />
+              <PublishAtInput defaultValue={utcToIstLocalInput(task.publish_at)} />
             </Field>
           </div>
 

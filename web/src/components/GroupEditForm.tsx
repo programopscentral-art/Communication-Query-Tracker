@@ -6,6 +6,7 @@ import { editPostGroup, type GroupEditState } from "@/app/post-group-actions";
 import { DynamicSelect, type Opt } from "@/components/DynamicSelect";
 import { MessageField } from "@/components/MessageField";
 import { BatchMultiSelect } from "@/components/BatchMultiSelect";
+import { PublishAtInput } from "@/components/PublishAtInput";
 import type { GroupFormValues } from "@/lib/myPosts";
 
 type Options = Record<"team" | "updateType" | "category" | "priority" | "channel" | "contentType" | "audience" | "batches", Opt[]>;
@@ -63,7 +64,7 @@ export function GroupEditForm({
         <Field label="Content Type" varies={v.has("content_type")}><DynamicSelect name="content_type" kind="content_type" options={options.contentType} defaultValue={orig.content_type} /></Field>
         <Field label="Target Audience" varies={v.has("target_audience")}><DynamicSelect name="target_audience" kind="target_audience" options={options.audience} defaultValue={orig.target_audience} /></Field>
         <Field label="Publish At (IST)" varies={v.has("publish_at")}>
-          <input type="datetime-local" name="publish_at" defaultValue={orig.publish_at} className="filter-input w-full" />
+          <PublishAtInput defaultValue={orig.publish_at} />
         </Field>
         <div className="sm:col-span-2">
           <Field label="Batches (optional)" varies={v.has("batches")}>

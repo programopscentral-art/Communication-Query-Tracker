@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { STATUS_LABEL, STATUS_STYLES } from "@/lib/format";
-import { lockReason, LOCKED_DONE, LOCKED_SOON } from "@/lib/postLock";
+import { lockReason, LOCKED_DONE, LOCKED_IN_PROGRESS, LOCKED_SOON } from "@/lib/postLock";
 import { deletePostGroup, deleteSelectedPostGroups, type GroupDeleteResult } from "@/app/post-group-actions";
 
 export type MyPostsGroupView = {
@@ -38,7 +38,8 @@ function deleteFate(p: Post): "delete" | "done" | "proof" {
 /** Null when Edit all can still change something; otherwise the "Locked: …" text for the row (PB-02: editing only). */
 function groupLock(g: MyPostsGroupView, nowMs: number): string | null {
   if (g.posts.some((p) => !lockReason(p.status, p.publishAt, nowMs))) return null;
-  return g.posts.some((p) => p.status === "pending") ? LOCKED_SOON : LOCKED_DONE;
+  if (g.posts.some((p) => p.status === "pending")) return LOCKED_SOON;
+  return g.posts.every((p) => p.status === "in_progress") ? LOCKED_IN_PROGRESS : LOCKED_DONE;
 }
 
 /** My posts rows: one per group; click to see each university's post with its status.
