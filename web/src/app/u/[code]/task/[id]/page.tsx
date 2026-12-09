@@ -11,6 +11,8 @@ import { DeleteTaskButton } from "@/components/DeleteTaskButton";
 import { StatusUpdateForm, ProofGallery, type ProofItem } from "@/components/StatusUpdateForm";
 import { PROOF_BUCKET } from "@/lib/proof";
 import { formatBatches } from "@/lib/batches";
+import { MessageActions } from "@/components/MessageActions";
+import { posterFileName } from "@/lib/poster";
 
 const STATUS_OPTIONS = ["pending", "in_progress", "published", "blocked", "restricted"];
 /** University staff pick one final status; once it's no longer pending it's locked (DB-enforced, migration 0034). */
@@ -65,6 +67,8 @@ export default async function TaskDetail({ params }: { params: Promise<{ code: s
     uploadedAt: r.uploaded_at as string,
   }));
 
+  const posterFile = posterFileName(task.poster_drive_link as string | null);
+
   return (
     <div className="mx-auto max-w-2xl px-4 py-10 sm:px-6">
       <Reveal>
@@ -116,6 +120,15 @@ export default async function TaskDetail({ params }: { params: Promise<{ code: s
 
           <div className="mt-6">
             <p className="eyebrow mb-2">Message / Content</p>
+            <MessageActions
+              message={(task.message_content as string | null) ?? ""}
+              poster={(task.poster_drive_link as string | null) ?? null}
+            />
+            {posterFile && (
+              <p className="mb-3 font-ui text-xs text-muted">
+                Poster file (not a link): <span className="text-ink">{posterFile}</span>
+              </p>
+            )}
             <pre className="whitespace-pre-wrap rounded-xl border border-line bg-canvas p-4 font-display text-sm leading-relaxed text-ink">
               {task.message_content || "—"}
             </pre>
@@ -126,17 +139,6 @@ export default async function TaskDetail({ params }: { params: Promise<{ code: s
               <p className="eyebrow mb-2">Special Instructions</p>
               <p className="whitespace-pre-wrap text-sm text-ink">{task.special_instructions}</p>
             </div>
-          )}
-
-          {task.poster_drive_link && task.poster_drive_link !== "NA" && (
-            <a
-              href={task.poster_drive_link}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mt-5 inline-flex items-center gap-1 font-ui text-sm font-semibold text-accent hover:underline"
-            >
-              View poster ↗
-            </a>
           )}
         </div>
       </Reveal>
