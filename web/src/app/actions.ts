@@ -12,7 +12,7 @@ import { toE164 } from "@/lib/format";
 import { batchesFromForm } from "@/lib/batches";
 import { lockReason, isLockError } from "@/lib/postLock";
 import { isLinkOrNA, LINK_MESSAGE } from "@/lib/links";
-import { channelsFromForm, firstMissingChannel, tickToPublishMessage, CHANNEL_JOIN } from "@/lib/channels";
+import { channelsFromForm, firstMissingChannel, tickToPublishMessage, CHANNEL_JOIN, isCombinedChannelName, ONE_CHANNEL_MESSAGE } from "@/lib/channels";
 
 const s = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 
@@ -624,6 +624,8 @@ export async function addOption(kind: string, value: string): Promise<{ value: s
 
   const table = REF_TABLES[kind];
   if (!table) throw new Error("Unknown dropdown");
+  // 0070: one channel per picker entry (the database refuses it too, SQLSTATE 23514)
+  if (kind === "channel" && isCombinedChannelName(v)) throw new Error(ONE_CHANNEL_MESSAGE);
   if (kind === "batch") {
     // A renamed batch's old name → the current one; a hidden batch can't be re-added here.
     const { data: rows } = await supabase.from("ref_batch").select("value, aliases, hidden");

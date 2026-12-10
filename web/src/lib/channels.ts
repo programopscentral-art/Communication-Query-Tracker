@@ -3,6 +3,13 @@
 
 export const CHANNEL_JOIN = ", ";
 
+/** 0070: a picker entry is ONE channel — names joined with "and", "&", "+" or "," are refused (the database
+ *  trigger ref_channel_single_check uses the same rule and words). */
+export const ONE_CHANNEL_MESSAGE = "Add one channel at a time — tick several channels instead.";
+export function isCombinedChannelName(name: string): boolean {
+  return /(\band\b|&|\+|,)/i.test(name);
+}
+
 /** The post's channels: the stored list, or (older rows / safety) the text split on "," or "+". */
 export function postChannels(channels: string[] | null | undefined, channel?: string | null): string[] {
   if (channels && channels.length) return channels;

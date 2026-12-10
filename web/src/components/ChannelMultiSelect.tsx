@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { addOption } from "@/app/actions";
 import type { Opt } from "@/components/DynamicSelect";
+import { isCombinedChannelName, ONE_CHANNEL_MESSAGE } from "@/lib/channels";
 
 /** Channels picker (PB-05, 0065) for + New, single edit and Edit all: one checkbox per channel, several allowed.
  *  Submits one hidden `channels` input per checked channel (in the list's order); nothing checked = no channel. */
@@ -18,6 +19,7 @@ export function ChannelMultiSelect({ options, defaultValue }: { options: Opt[]; 
   const [adding, setAdding] = useState(false);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const router = useRouter();
 
   const toggle = (v: string) =>
@@ -31,6 +33,12 @@ export function ChannelMultiSelect({ options, defaultValue }: { options: Opt[]; 
   async function addChannel() {
     const v = text.trim();
     if (!v) return;
+    // 0070: one channel per entry — say so here instead of a server error (the server and database check too)
+    if (isCombinedChannelName(v)) {
+      setError(ONE_CHANNEL_MESSAGE);
+      return;
+    }
+    setError(null);
     setBusy(true);
     try {
       const opt = await addOption("channel", v);
@@ -65,21 +73,30 @@ export function ChannelMultiSelect({ options, defaultValue }: { options: Opt[]; 
         )}
       </div>
       {adding && (
-        <div className="mb-2 flex gap-2">
-          <input
-            autoFocus
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), addChannel())}
-            placeholder="New channel, e.g. Instagram…"
-            className="filter-input w-full"
-          />
-          <button type="button" onClick={addChannel} disabled={busy} className="rounded-lg bg-accent px-3 py-2 font-ui text-sm font-semibold text-white disabled:opacity-60">
-            {busy ? "…" : "Add"}
-          </button>
-          <button type="button" onClick={() => { setAdding(false); setText(""); }} className="rounded-lg border border-line px-3 py-2 font-ui text-sm text-muted">
-            Cancel
-          </button>
+        <div className="mb-2">
+          <div className="flex gap-2">
+            <input
+              autoFocus
+              value={text}
+              onChange={(e) => { setText(e.target.value); setError(null); }}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? "add-channel-error" : undefined}
+              onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), addChannel())}
+              placeholder="New channel, e.g. Instagram…"
+              className="filter-input w-full"
+            />
+            <button type="button" onClick={addChannel} disabled={busy} className="rounded-lg bg-accent px-3 py-2 font-ui text-sm font-semibold text-white disabled:opacity-60">
+              {busy ? "…" : "Add"}
+            </button>
+            <button type="button" onClick={() => { setAdding(false); setText(""); setError(null); }} className="rounded-lg border border-line px-3 py-2 font-ui text-sm text-muted">
+              Cancel
+            </button>
+          </div>
+          {error && (
+            <p id="add-channel-error" role="alert" className="mt-1 font-ui text-xs text-danger">
+              {error}
+            </p>
+          )}
         </div>
       )}
       <div className="grid gap-1 rounded-lg border border-line bg-surface p-1 sm:grid-cols-2">
