@@ -80,6 +80,58 @@ export async function setBatchHidden(_p: ListsState, fd: FormData): Promise<List
   return done(hide ? "Batch hidden from the pickers. Posts and events keep it." : "Batch shown in the pickers again.");
 }
 
+// ── University groups (0069) ─────────────────────────────────────────────────────────────────────
+// Full admins only; the database functions check again, refuse hidden / concealed universities and
+// duplicate names, and write History. Groups never change posts or events already created.
+function groupInput(fd: FormData): { name: string; ids: string[] } | string {
+  const name = s(fd, "name").replace(/\s+/g, " ");
+  if (name.length < 2 || name.length > 60) return "Enter a group name of 2–60 characters.";
+  const ids = [...new Set(fd.getAll("university_ids").map((v) => String(v)))];
+  if (ids.some((id) => !isUuid(id))) return "Some selected universities no longer exist. Reload the page and pick again.";
+  if (ids.length === 0) return "Tick at least one university.";
+  return { name, ids };
+}
+const countText = (n: number) => `${n} universit${n === 1 ? "y" : "ies"}`;
+
+export async function createUniversityGroup(_p: ListsState, fd: FormData): Promise<ListsState> {
+  const supabase = await fullAdminClient();
+  if (!supabase) return fail(READ_ONLY_MESSAGE);
+  const input = groupInput(fd);
+  if (typeof input === "string") return fail(input);
+  const { error } = await supabase.rpc("create_university_group", { p_name: input.name, p_university_ids: input.ids });
+  if (error) return fail(dbMessage(error));
+  revalidatePath("/admin/lists");
+  return done(`Group “${input.name}” created (${countText(input.ids.length)}).`);
+}
+
+export async function updateUniversityGroup(_p: ListsState, fd: FormData): Promise<ListsState> {
+  const supabase = await fullAdminClient();
+  if (!supabase) return fail(READ_ONLY_MESSAGE);
+  const id = s(fd, "id");
+  if (!isUuid(id)) return fail("Group not found.");
+  const input = groupInput(fd);
+  if (typeof input === "string") return fail(input);
+  const { data, error } = await supabase.rpc("update_university_group", { p_id: id, p_name: input.name, p_university_ids: input.ids });
+  if (error) return fail(dbMessage(error));
+  const r = data as { changed: boolean; renamed?: boolean; added?: string[]; removed?: string[]; count?: number };
+  if (!r.changed) return done("Nothing to change.");
+  revalidatePath("/admin/lists");
+  const bits = [r.renamed ? "renamed" : "", r.added?.length ? `${r.added.length} added` : "", r.removed?.length ? `${r.removed.length} removed` : ""].filter(Boolean);
+  return done(`Group “${input.name}” saved (${bits.join(", ")}; ${countText(r.count ?? input.ids.length)}). Posts and events already created are not changed.`);
+}
+
+export async function deleteUniversityGroup(_p: ListsState, fd: FormData): Promise<ListsState> {
+  const supabase = await fullAdminClient();
+  if (!supabase) return fail(READ_ONLY_MESSAGE);
+  const id = s(fd, "id");
+  if (!isUuid(id)) return fail("Group not found.");
+  if (s(fd, "confirm") !== "on") return fail("Tick the box to confirm the delete.");
+  const { error } = await supabase.rpc("delete_university_group", { p_id: id });
+  if (error) return fail(dbMessage(error));
+  revalidatePath("/admin/lists");
+  return done("Group deleted (recorded in History). Posts and events already created are not changed.");
+}
+
 export async function deleteBatch(_p: ListsState, fd: FormData): Promise<ListsState> {
   const supabase = await fullAdminClient();
   if (!supabase) return fail(READ_ONLY_MESSAGE);

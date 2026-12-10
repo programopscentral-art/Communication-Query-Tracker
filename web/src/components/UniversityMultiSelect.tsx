@@ -1,34 +1,38 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type MouseEvent } from "react";
 import { useRouter } from "next/navigation";
 import { addOption } from "@/app/actions";
 import type { Opt } from "@/components/DynamicSelect";
+import {
+  clickAll, clickGroup, clickUniversity, emptyPick, groupMark, pickSections,
+  type PickGroup, type PickState,
+} from "@/lib/groupPick";
 
-/** Pick "All universities" or any subset. Submits one hidden `university_ids`
- *  input per selected university, so the server fans the entry out to each. */
-export function UniversityMultiSelect({ options }: { options: Opt[] }) {
+/** Pick "All universities", one or more university groups (0069), or any subset. Submits one hidden
+ *  `university_ids` input per selected university, so the server fans the entry out to each — groups
+ *  are only a quick way to tick universities. Rules: lib/groupPick.ts. */
+export function UniversityMultiSelect({ options, groups = [] }: { options: Opt[]; groups?: PickGroup[] }) {
   const [opts, setOpts] = useState<Opt[]>(options);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [pick, setPick] = useState<PickState>(emptyPick);
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const router = useRouter();
+  const selected = pick.selected;
 
-  const allChecked = selected.size === opts.length && opts.length > 0;
-  const filtered = useMemo(
-    () => opts.filter((o) => o.label.toLowerCase().includes(query.trim().toLowerCase())),
-    [opts, query],
-  );
+  const allIds = useMemo(() => opts.map((o) => o.value), [opts]);
+  const allChecked = selected.size > 0 && allIds.every((id) => selected.has(id));
+  const sections = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return pickSections(opts, groups, pick.ticked)
+      .map((s) => ({ ...s, items: q ? s.items.filter((o) => o.label.toLowerCase().includes(q)) : s.items }))
+      .filter((s) => s.items.length > 0);
+  }, [opts, groups, pick.ticked, query]);
 
-  const toggle = (id: string) =>
-    setSelected((s) => {
-      const n = new Set(s);
-      n.has(id) ? n.delete(id) : n.add(id);
-      return n;
-    });
-  const toggleAll = () => setSelected(allChecked ? new Set() : new Set(opts.map((o) => o.value)));
+  // This box sits inside a <label> on the forms; clicking plain text in it would tick the first checkbox.
+  const noLabelClick = (e: MouseEvent) => e.preventDefault();
 
   async function addUni() {
     const v = text.trim();
@@ -37,7 +41,7 @@ export function UniversityMultiSelect({ options }: { options: Opt[] }) {
     try {
       const opt = await addOption("university", v);
       setOpts((p) => (p.some((o) => o.value === opt.value) ? p : [...p, opt]));
-      setSelected((s) => new Set(s).add(opt.value));
+      setPick((st) => (st.selected.has(opt.value) ? st : clickUniversity(st, opt.value, groups)));
       setText("");
       setAdding(false);
       router.refresh();
@@ -54,16 +58,40 @@ export function UniversityMultiSelect({ options }: { options: Opt[] }) {
         <input key={id} type="hidden" name="university_ids" value={id} />
       ))}
 
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <label className="flex items-center gap-2 font-ui text-sm font-semibold text-ink">
-          <input type="checkbox" checked={allChecked} onChange={toggleAll} className="h-4 w-4 accent-[var(--color-accent)]" />
-          All universities
-          <span className="font-normal text-muted">({selected.size} selected)</span>
-        </label>
+      <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+          <label className="flex items-center gap-2 font-ui text-sm font-semibold text-ink">
+            <input type="checkbox" checked={allChecked} onChange={() => setPick((st) => clickAll(st, allIds, groups))} className="h-4 w-4 accent-[var(--color-accent)]" />
+            All universities
+            <span className="font-normal text-muted">({selected.size} selected)</span>
+          </label>
+          {groups.map((g) => {
+            const mark = groupMark(g, selected);
+            return (
+              <label key={g.id} className="flex items-center gap-2 font-ui text-sm font-semibold text-ink" title={mark === "some" ? `Some of ${g.name} ticked — click to tick the rest` : undefined}>
+                <input
+                  type="checkbox"
+                  checked={mark === "all"}
+                  ref={(el) => {
+                    if (el) el.indeterminate = mark === "some";
+                  }}
+                  onChange={() => setPick((st) => clickGroup(st, g, groups))}
+                  className="h-4 w-4 accent-[var(--color-accent)]"
+                />
+                {g.name} <span className="font-normal text-muted">({g.members.length})</span>
+              </label>
+            );
+          })}
+        </div>
         {!adding && (
-          <button type="button" onClick={() => setAdding(true)} className="font-ui text-xs font-semibold text-accent hover:underline">
-            ＋ Add university
-          </button>
+          <div className="flex items-center gap-3">
+            <button type="button" onClick={() => setAdding(true)} className="font-ui text-xs font-semibold text-accent hover:underline">
+              ＋ Add university
+            </button>
+            <a href="/admin/lists#groups" target="_blank" rel="noopener noreferrer" className="font-ui text-xs font-semibold text-muted hover:text-ink hover:underline">
+              Manage groups ↗
+            </a>
+          </div>
         )}
       </div>
 
@@ -94,17 +122,26 @@ export function UniversityMultiSelect({ options }: { options: Opt[] }) {
       />
 
       <div className="max-h-52 overflow-y-auto rounded-lg border border-line bg-surface">
-        {filtered.map((o) => (
-          <label key={o.value} className="flex cursor-pointer items-center gap-2 border-b border-line-soft px-3 py-2 last:border-0 hover:bg-canvas">
-            <input type="checkbox" checked={selected.has(o.value)} onChange={() => toggle(o.value)} className="h-4 w-4 accent-[var(--color-accent)]" />
-            <span className="font-ui text-sm text-ink">{o.label}</span>
-          </label>
+        {sections.map((s) => (
+          <div key={s.key}>
+            {s.title && (
+              <p onClick={noLabelClick} className="sticky top-0 z-10 border-b border-line-soft bg-canvas px-3 py-1.5 font-ui text-[11px] font-semibold uppercase tracking-wider text-muted">
+                {s.title}
+              </p>
+            )}
+            {s.items.map((o) => (
+              <label key={o.value} className="flex cursor-pointer items-center gap-2 border-b border-line-soft px-3 py-2 last:border-0 hover:bg-canvas">
+                <input type="checkbox" checked={selected.has(o.value)} onChange={() => setPick((st) => clickUniversity(st, o.value, groups))} className="h-4 w-4 accent-[var(--color-accent)]" />
+                <span className="font-ui text-sm text-ink">{o.label}</span>
+              </label>
+            ))}
+          </div>
         ))}
-        {filtered.length === 0 && <p className="px-3 py-4 text-center font-ui text-xs text-muted">No matches.</p>}
+        {sections.length === 0 && <p onClick={noLabelClick} className="px-3 py-4 text-center font-ui text-xs text-muted">No matches.</p>}
       </div>
 
       {selected.size > 1 && (
-        <p className="mt-2 font-ui text-xs text-accent">
+        <p onClick={noLabelClick} className="mt-2 font-ui text-xs text-accent">
           This entry will be created for {allChecked ? "all" : selected.size} universities.
         </p>
       )}

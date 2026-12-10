@@ -25,6 +25,11 @@ export type Changes = {
   channel_tick?: { channel?: string; done?: boolean; done_count?: number; total?: number };
   // 0068 (PB-09): an event report submitted by university staff (who / when = the entry's actor / time)
   event_report?: { change?: string; title?: string; university?: string; university_id?: string; filled?: number; total?: number };
+  // 0069: Admin → Lists → University groups (one entry per create / edit / delete)
+  university_group?: {
+    change?: string; name?: string; from?: string | null; to?: string | null; count?: number;
+    universities?: string[]; added?: string[]; removed?: string[];
+  };
 };
 
 export type PostGroupChange = {
@@ -152,6 +157,21 @@ export function describeChange(changes: Changes | null): string[] {
     const t = (r.title ?? "").replace(/\s+/g, " ").trim();
     const title = t ? ` “${t.length > 50 ? `${t.slice(0, 49)}…` : t}”` : "";
     return [`📝 Report submitted${title}${r.university ? ` — ${r.university}` : ""}${r.total ? ` (${r.filled ?? 0} of ${r.total} fields)` : ""}`];
+  }
+  if (changes.university_group) {
+    const g = changes.university_group;
+    const n = typeof g.count === "number" ? ` (${g.count} universit${g.count === 1 ? "y" : "ies"})` : "";
+    const few = (xs?: string[]) => (!xs?.length ? "" : xs.length <= 5 ? xs.join(", ") : `${xs.slice(0, 5).join(", ")} +${xs.length - 5} more`);
+    if (g.change === "created") return [`🧩 University group created: “${g.name}”${n}`];
+    if (g.change === "deleted") return [`🗑️ University group deleted: “${g.name}”${n}`];
+    if (g.change === "edited") {
+      const bits = [
+        g.from ? `renamed from “${g.from}”` : "",
+        g.added?.length ? `added ${few(g.added)}` : "",
+        g.removed?.length ? `removed ${few(g.removed)}` : "",
+      ].filter(Boolean);
+      return [`✏️ University group “${g.name}”: ${bits.join("; ") || "edited"}${n}`];
+    }
   }
   if (changes.university) {
     const u = changes.university;

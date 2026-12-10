@@ -18,6 +18,7 @@ import {
 import { DETAIL_FIELDS, TRACKING_FIELDS, STAFF_REPORT_FIELDS, DESCRIPTION_FIELD, isFilled, type FieldDef } from "@/lib/events";
 import { isLinkOrNA, LINK_MESSAGE } from "@/lib/links";
 import { UniversityMultiSelect } from "@/components/UniversityMultiSelect";
+import type { PickGroup } from "@/lib/groupPick";
 import { BatchMultiSelect } from "@/components/BatchMultiSelect";
 import { LinkInput } from "@/components/LinkInput";
 
@@ -90,6 +91,7 @@ export function EventDetailsForm({
   mode,
   event,
   universities,
+  groups,
   options,
   batchOptions,
 }: {
@@ -99,6 +101,8 @@ export function EventDetailsForm({
   options: Record<string, string[]>;
   /** The shared ref_batch list (same as ＋New posts). */
   batchOptions: Opt[];
+  /** University groups for the create form (0069). */
+  groups?: PickGroup[];
 }) {
   const [state, action, pending] = useActionState<EventFormState, FormData>(
     mode === "create" ? createEvents : updateEventDetails,
@@ -116,7 +120,7 @@ export function EventDetailsForm({
         <div className="sm:col-span-2">
           {mode === "create" ? (
             <Label f={{ label: "University / campus * (one event is created per university)" }}>
-              <UniversityMultiSelect options={universities} />
+              <UniversityMultiSelect options={universities} groups={groups} />
             </Label>
           ) : (
             <Label f={{ label: "University / campus" }}>

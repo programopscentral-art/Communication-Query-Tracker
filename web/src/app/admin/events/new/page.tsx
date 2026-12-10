@@ -5,6 +5,7 @@ import { Reveal } from "@/components/ui/Reveal";
 import { ReadOnlyNotice } from "@/components/ReadOnlyNotice";
 import { EventDetailsForm } from "@/components/events/EventForms";
 import { loadEventOptions } from "@/lib/eventOptions";
+import { loadPickerGroups } from "@/lib/universityGroups";
 
 export default async function NewEvent() {
   const canEdit = isFullAdmin(await requireAdmin());
@@ -15,6 +16,8 @@ export default async function NewEvent() {
     supabase.from("ref_batch").select("value").eq("hidden", false).order("sort_order").order("value"), // shared list (0035); hidden left out (0054)
   ]);
   const batchOptions = (batches ?? []).map((b) => ({ value: b.value as string, label: b.value as string }));
+  const uniOpts = (unis ?? []).map((u) => ({ value: u.id as string, label: u.name as string }));
+  const groups = canEdit ? await loadPickerGroups(supabase, uniOpts.map((o) => o.value)) : []; // university groups (0069)
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
@@ -29,7 +32,7 @@ export default async function NewEvent() {
       </Reveal>
       <Reveal delay={0.06} className="mt-6">
         {canEdit ? (
-          <EventDetailsForm mode="create" universities={(unis ?? []).map((u) => ({ value: u.id as string, label: u.name as string }))} options={options} batchOptions={batchOptions} />
+          <EventDetailsForm mode="create" universities={uniOpts} groups={groups} options={options} batchOptions={batchOptions} />
         ) : (
           <ReadOnlyNotice what="create events" />
         )}

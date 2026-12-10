@@ -9,6 +9,7 @@ import { BatchMultiSelect } from "@/components/BatchMultiSelect";
 import { ChannelMultiSelect } from "@/components/ChannelMultiSelect";
 import { MessageField } from "@/components/MessageField";
 import { LinkInput } from "@/components/LinkInput";
+import { loadPickerGroups } from "@/lib/universityGroups";
 
 async function refOpts(supabase: Awaited<ReturnType<typeof createClient>>, table: string): Promise<Opt[]> {
   // Batches hidden on Admin → Lists (0054) are left out of the picker.
@@ -42,6 +43,7 @@ export default async function Compose() {
     refOpts(supabase, "ref_batch"),
   ]);
   const uniOpts: Opt[] = (unis.data ?? []).map((u) => ({ value: u.id as string, label: u.name as string }));
+  const groups = await loadPickerGroups(supabase, uniOpts.map((o) => o.value)); // university groups (0069)
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
@@ -64,7 +66,7 @@ export default async function Compose() {
             <Field label="Priority"><DynamicSelect name="priority" kind="priority" options={priority} defaultValue="Normal" /></Field>
             <div className="sm:col-span-2">
               <Field label="Universities * (All or selected)">
-                <UniversityMultiSelect options={uniOpts} />
+                <UniversityMultiSelect options={uniOpts} groups={groups} />
               </Field>
             </div>
             <div className="sm:col-span-2">

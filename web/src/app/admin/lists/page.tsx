@@ -3,10 +3,13 @@ import { createClient } from "@/lib/supabase/server";
 import { Reveal } from "@/components/ui/Reveal";
 import { ReadOnlyNotice } from "@/components/ReadOnlyNotice";
 import { ALL_BATCHES } from "@/lib/batches";
-import { RenameForm, HideButton, DeleteForm, SearchableList } from "./ListsForms";
+import { RenameForm, HideButton, DeleteForm, SearchableList, GroupEditor, DeleteGroupForm } from "./ListsForms";
+import { loadListGroups } from "@/lib/universityGroups";
+import { fmtIST } from "@/lib/format";
 
 // Admin → Lists (0054): universities and batches. Full admins rename / hide / delete;
 // read-only admins view. Every change is recorded in History.
+// University groups (0069): full admins create / edit / delete; read-only admins view.
 type Usage = Record<string, number>;
 type Uni = { id: string; name: string; code: string; aliases: string[] | null; hidden: boolean };
 type Batch = { value: string; aliases: string[] | null; hidden: boolean };
@@ -40,6 +43,9 @@ export default async function ListsPage() {
     ...((batches ?? []) as Batch[]).map(async (b) => batchUsage.set(b.value, ((await supabase.rpc("batch_usage", { p_value: b.value })).data ?? {}) as Usage)),
   ]);
   const notReady = ue || be;
+  // University groups (0069): every university the admin can see, for names and the editor's tick list.
+  const groupUnis = ((unis ?? []) as Uni[]).map((u) => ({ id: u.id, name: u.name, hidden: u.hidden }));
+  const { groups, error: ge } = await loadListGroups(supabase, groupUnis);
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
@@ -130,6 +136,66 @@ export default async function ListsPage() {
                 };
               })}
             />
+          </Reveal>
+
+          <Reveal delay={0.08} className="mt-8">
+            <section id="groups" className="scroll-mt-24">
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-3">
+                <h2 className="font-ui text-sm font-semibold text-ink">University groups ({groups.length})</h2>
+                {full && !ge && <GroupEditor universities={groupUnis} />}
+              </div>
+              <p className="mb-3 max-w-3xl font-ui text-xs text-muted">
+                Saved sets of universities, e.g. “GRIT”. In <b className="text-ink">＋ New</b> and <b className="text-ink">New event</b>, ticking a group ticks
+                its universities. Editing or deleting a group only changes future selections — posts and events already created stay as they are.
+                Hidden universities can&apos;t be added; one hidden after it joined stays in the group but is left out of selections.
+              </p>
+              {ge ? (
+                <p className="font-ui text-sm text-danger">University groups aren&apos;t available yet.</p>
+              ) : groups.length === 0 ? (
+                <p className="card p-4 font-ui text-sm text-muted">No groups yet.{full ? " Use “＋ New group” to create one." : ""}</p>
+              ) : (
+                <SearchableList
+                  label="Search university groups"
+                  placeholder="Search by group or university name"
+                  items={groups.map((g) => {
+                    const usable = g.members.filter((m) => !m.hidden).length;
+                    const edited = g.updatedAt !== g.createdAt;
+                    return {
+                      key: g.id,
+                      search: [g.name, ...g.members.map((m) => m.name)].join(" ").toLowerCase(),
+                      node: (
+                        <div className="grid gap-3 p-4 lg:grid-cols-[1fr_auto]">
+                          <div className="min-w-0">
+                            <p className="font-ui text-sm font-semibold text-ink">
+                              {g.name} <span className="font-normal text-muted">· {usable}</span>
+                            </p>
+                            <p className="mt-1 font-ui text-xs text-ink">
+                              {g.members.map((m, i) => (
+                                <span key={m.id}>
+                                  {i > 0 && ", "}
+                                  {m.name}
+                                  {m.hidden && <span className="text-muted"> (hidden — left out of selections)</span>}
+                                </span>
+                              ))}
+                            </p>
+                            <p className="mt-1 font-ui text-[11px] text-muted">
+                              Created {fmtIST(g.createdAt)}{g.createdBy ? ` by ${g.createdBy}` : ""}
+                              {edited && ` · edited ${fmtIST(g.updatedAt)}${g.updatedBy ? ` by ${g.updatedBy}` : ""}`}
+                            </p>
+                          </div>
+                          {full && (
+                            <div className="flex flex-col items-start gap-2 lg:items-end">
+                              <GroupEditor group={{ id: g.id, name: g.name, memberIds: g.members.map((m) => m.id) }} universities={groupUnis} />
+                              <DeleteGroupForm id={g.id} name={g.name} />
+                            </div>
+                          )}
+                        </div>
+                      ),
+                    };
+                  })}
+                />
+              )}
+            </section>
           </Reveal>
         </>
       )}
