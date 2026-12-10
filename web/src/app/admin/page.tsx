@@ -6,7 +6,7 @@ import { StatCard } from "@/components/ui/StatCard";
 import { ParamSelect } from "@/components/ParamSelect";
 import { UniSelect } from "@/components/UniSelect";
 import {
-  RANGE_OPTIONS, DEFAULT_RANGE, CHANNEL_OPTIONS, STATUS_OPTIONS,
+  CHANNEL_OPTIONS, STATUS_OPTIONS,
   parseRange, parseFilters, resolveFilters, anyFilter, filtersText, overviewQuery,
   loadUniversityCounts, loadFailedCount, loadCreators, sumRows,
 } from "@/lib/overview";
@@ -32,7 +32,9 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
   ]);
   const t = sumRows(list);
   const qs = overviewQuery(range, filters);
-  const changed = anyFilter(filters) || range.key !== DEFAULT_RANGE;
+  // the From / To boxes start on this month (the default range); "Clear filters" shows once anything differs
+  const month = parseRange({});
+  const changed = anyFilter(filters) || range.from !== month.from || range.to !== month.to;
 
   const seg = [
     { label: "Published", val: t.published, color: "var(--color-success)" },
@@ -61,22 +63,21 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
 
       {/* filters + export — same filter controls and layout as the Events tab; the export carries every filter */}
       <Reveal delay={0.05} className="mt-6 flex flex-wrap items-center gap-3">
-        <ParamSelect param="range" label="Publish date" options={RANGE_OPTIONS} current={range.key} />
-        {range.key === "custom" && (
-          <form className="flex flex-wrap items-center gap-2" action="/admin" method="get">
-            <input type="hidden" name="range" value="custom" />
-            {filters.uni && <input type="hidden" name="uni" value={filters.uni} />}
-            {filters.channel && <input type="hidden" name="channel" value={filters.channel} />}
-            {filters.status && <input type="hidden" name="status" value={filters.status} />}
-            {filters.by && <input type="hidden" name="by" value={filters.by} />}
-            <input type="date" name="from" defaultValue={range.from ?? ""} aria-label="From date" className="filter-input" />
-            <span className="font-ui text-sm text-muted">to</span>
-            <input type="date" name="to" defaultValue={range.to ?? ""} aria-label="To date" className="filter-input" />
-            <button type="submit" className="rounded-full border border-line px-3.5 py-2 font-ui text-xs font-semibold text-ink hover:border-accent hover:text-accent">
-              Apply
-            </button>
-          </form>
-        )}
+        {/* Publish date: From / To (IST days, inclusive); key forces fresh boxes when the URL changes */}
+        <form key={`${range.from}_${range.to}`} className="flex flex-wrap items-center gap-2" action="/admin" method="get">
+          <input type="hidden" name="range" value="custom" />
+          {filters.uni && <input type="hidden" name="uni" value={filters.uni} />}
+          {filters.channel && <input type="hidden" name="channel" value={filters.channel} />}
+          {filters.status && <input type="hidden" name="status" value={filters.status} />}
+          {filters.by && <input type="hidden" name="by" value={filters.by} />}
+          <span className="font-ui text-sm text-muted">Publish date</span>
+          <input type="date" name="from" defaultValue={range.from ?? ""} aria-label="From date" className="filter-input" />
+          <span className="font-ui text-sm text-muted">to</span>
+          <input type="date" name="to" defaultValue={range.to ?? ""} aria-label="To date" className="filter-input" />
+          <button type="submit" className="rounded-full border border-line px-3.5 py-2 font-ui text-xs font-semibold text-ink hover:border-accent hover:text-accent">
+            Apply
+          </button>
+        </form>
         <UniSelect options={unis ?? []} current={filters.uni ?? ""} />
         <ParamSelect param="channel" label="Channel" options={[{ value: "", label: "All channels" }, ...CHANNEL_OPTIONS.map((c) => ({ value: c, label: c }))]} current={filters.channel ?? ""} />
         <ParamSelect param="status" label="Status" options={[{ value: "", label: "All statuses" }, ...STATUS_OPTIONS]} current={filters.status ?? ""} />
