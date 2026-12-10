@@ -1,11 +1,11 @@
 import * as XLSX from "xlsx";
 import { requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { parseRange, loadUniversityCounts, sumRows, type UniRow } from "@/lib/overview";
+import { parseRange, parseFilters, resolveFilters, loadUniversityCounts, sumRows, type UniRow } from "@/lib/overview";
 
-// Export the Overview "By university" table as Excel or CSV — the same rows, columns and
-// publish-date range the Overview page shows (same loader, lib/overview.ts), plus an
-// "All universities" totals row. Read-only: full admins and read-only admins may export.
+// Export the Overview "By university" table as Excel or CSV — the same rows, columns, publish-date
+// range and filters (university, channel, status, created by) the Overview page shows (same loader,
+// lib/overview.ts), plus an "All universities" totals row. Read-only: full admins and read-only admins may export.
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
@@ -33,8 +33,12 @@ export async function GET(req: Request) {
   const format = sp.get("format") === "csv" ? "csv" : "xlsx";
   const range = parseRange({ range: sp.get("range"), from: sp.get("from"), to: sp.get("to") });
   const supabase = await createClient();
+  const filters = await resolveFilters(
+    supabase,
+    parseFilters({ uni: sp.get("uni"), channel: sp.get("channel"), status: sp.get("status"), by: sp.get("by") }),
+  );
 
-  const { rows: list, error } = await loadUniversityCounts(supabase, range);
+  const { rows: list, error } = await loadUniversityCounts(supabase, range, filters);
   if (error) return new Response(`Export failed: ${error}`, { status: 500 });
 
   const totals: Row = { university: "All universities", ...sumRows(list) };

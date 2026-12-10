@@ -4,23 +4,35 @@ import { createClient } from "@/lib/supabase/server";
 import { Reveal, RevealGroup } from "@/components/ui/Reveal";
 import { StatCard } from "@/components/ui/StatCard";
 import { ParamSelect } from "@/components/ParamSelect";
-import { RANGE_OPTIONS, parseRange, rangeQuery, loadUniversityCounts, loadFailedCount, sumRows } from "@/lib/overview";
+import { UniSelect } from "@/components/UniSelect";
+import {
+  RANGE_OPTIONS, DEFAULT_RANGE, CHANNEL_OPTIONS, STATUS_OPTIONS,
+  parseRange, parseFilters, resolveFilters, anyFilter, filtersText, overviewQuery,
+  loadUniversityCounts, loadFailedCount, loadCreators, sumRows,
+} from "@/lib/overview";
 
-type SP = { range?: string; from?: string; to?: string };
+type SP = { range?: string; from?: string; to?: string; uni?: string; channel?: string; status?: string; by?: string };
 
 export default async function AdminHome({ searchParams }: { searchParams: Promise<SP> }) {
   await requireAdmin();
   const sp = await searchParams;
   const supabase = await createClient();
 
-  // Publish-date filter (IST days; default This month) — applies to everything below and to the export.
+  // Publish date (IST days; default This month) + university / channel / status / created by (default All) —
+  // they apply to everything below and to the export (same loader, lib/overview.ts).
   const range = parseRange(sp);
+  const [filters, { data: unis }, creators] = await Promise.all([
+    resolveFilters(supabase, parseFilters(sp)),
+    supabase.from("universities").select("code, name").eq("hidden", false).order("name"), // visible universities only
+    loadCreators(supabase),
+  ]);
   const [{ rows: list }, failedCount] = await Promise.all([
-    loadUniversityCounts(supabase, range),
-    loadFailedCount(supabase, range),
+    loadUniversityCounts(supabase, range, filters),
+    loadFailedCount(supabase, range, filters),
   ]);
   const t = sumRows(list);
-  const exportQs = rangeQuery(range);
+  const qs = overviewQuery(range, filters);
+  const changed = anyFilter(filters) || range.key !== DEFAULT_RANGE;
 
   const seg = [
     { label: "Published", val: t.published, color: "var(--color-success)" },
@@ -42,17 +54,21 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
             <Link href="/admin/announcements" className="font-ui text-sm font-semibold text-accent hover:underline">
               Announcement bar →
             </Link>
-            <p className="font-ui text-sm text-muted">{list.length} universities · live</p>
+            <p className="font-ui text-sm text-muted">{list.length} {list.length === 1 ? "university" : "universities"} · live</p>
           </div>
         </div>
       </Reveal>
 
-      {/* publish-date filter + export (the export carries the same range) */}
+      {/* filters + export — same filter controls and layout as the Events tab; the export carries every filter */}
       <Reveal delay={0.05} className="mt-6 flex flex-wrap items-center gap-3">
         <ParamSelect param="range" label="Publish date" options={RANGE_OPTIONS} current={range.key} />
         {range.key === "custom" && (
           <form className="flex flex-wrap items-center gap-2" action="/admin" method="get">
             <input type="hidden" name="range" value="custom" />
+            {filters.uni && <input type="hidden" name="uni" value={filters.uni} />}
+            {filters.channel && <input type="hidden" name="channel" value={filters.channel} />}
+            {filters.status && <input type="hidden" name="status" value={filters.status} />}
+            {filters.by && <input type="hidden" name="by" value={filters.by} />}
             <input type="date" name="from" defaultValue={range.from ?? ""} aria-label="From date" className="filter-input" />
             <span className="font-ui text-sm text-muted">to</span>
             <input type="date" name="to" defaultValue={range.to ?? ""} aria-label="To date" className="filter-input" />
@@ -61,19 +77,30 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
             </button>
           </form>
         )}
-        <span className="font-ui text-sm text-muted">Posts by publish date: {range.label}</span>
+        <UniSelect options={unis ?? []} current={filters.uni ?? ""} />
+        <ParamSelect param="channel" label="Channel" options={[{ value: "", label: "All channels" }, ...CHANNEL_OPTIONS.map((c) => ({ value: c, label: c }))]} current={filters.channel ?? ""} />
+        <ParamSelect param="status" label="Status" options={[{ value: "", label: "All statuses" }, ...STATUS_OPTIONS]} current={filters.status ?? ""} />
+        <ParamSelect param="by" label="Created by" options={[{ value: "", label: "Everyone" }, ...creators.map((c) => ({ value: c.id, label: c.name }))]} current={filters.by ?? ""} />
+        {changed && (
+          <Link href="/admin" className="font-ui text-sm text-muted hover:text-ink">Clear filters</Link>
+        )}
         <div className="ml-auto flex items-center gap-2">
-          <a href={`/admin/overview/export?${exportQs}&format=xlsx`} className="rounded-full border border-line px-3.5 py-2 font-ui text-xs font-semibold text-ink hover:border-accent hover:text-accent">
-            ⬇ Excel
+          <a href={`/admin/overview/export?${qs}&format=xlsx`} className="rounded-full border border-line px-3.5 py-2 font-ui text-xs font-semibold text-ink hover:border-accent hover:text-accent">
+            ⬇ Excel ({range.short})
           </a>
-          <a href={`/admin/overview/export?${exportQs}&format=csv`} className="rounded-full border border-line px-3.5 py-2 font-ui text-xs font-semibold text-ink hover:border-accent hover:text-accent">
-            ⬇ CSV
+          <a href={`/admin/overview/export?${qs}&format=csv`} className="rounded-full border border-line px-3.5 py-2 font-ui text-xs font-semibold text-ink hover:border-accent hover:text-accent">
+            ⬇ CSV ({range.short})
           </a>
         </div>
       </Reveal>
 
+      <p className="mt-4 font-ui text-sm text-muted">
+        Showing and exporting: <span className="font-semibold text-ink">{range.scope}</span> · {filtersText(filters)} ·{" "}
+        <span className="font-semibold text-ink">{t.total.toLocaleString("en-IN")} post{t.total === 1 ? "" : "s"}</span>
+      </p>
+
       {/* stat row */}
-      <RevealGroup className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <RevealGroup className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <StatCard label="Total" value={t.total} tone="ink" />
         <StatCard label="Pending" value={t.pending} tone="amber" />
         <StatCard label="In Progress" value={t.in_progress} tone="blue" />

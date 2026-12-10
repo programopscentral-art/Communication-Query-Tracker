@@ -2,9 +2,10 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { dateWindow, istDateISO } from "@/lib/time";
 
-// Admin Overview — the publish-date filter and the per-university counts, shared by
-// the page and its Excel / CSV export so the export always matches the screen.
-// IST calendar days, same day boundaries as the Schedule page (lib/time.ts).
+// Admin Overview — the publish-date range, the filters (university, channel, status, created by) and the
+// per-university counts, shared by the page and its Excel / CSV export so the export always matches the
+// screen. IST calendar days, same day boundaries as the Schedule page (lib/time.ts). Row rules apply as
+// everywhere: archived posts (before go-live) and concealed universities are left out.
 
 export type RangeKey = "today" | "week" | "month" | "last_month" | "custom" | "all";
 
@@ -27,7 +28,10 @@ export type OverviewRange = {
   /** UTC bounds for publish_at (null for All). */
   gte: string | null;
   lt: string | null;
-  label: string;
+  /** For the "Showing and exporting" line: "1–31 Dec 2026 (This month)", "5–18 Nov 2026", "all posts since go-live". */
+  scope: string;
+  /** For the export buttons: "Dec 2026", "5–18 Nov", "all". */
+  short: string;
   /** For file names: "2026-11-01_to_2026-11-30" or "all". */
   stamp: string;
 };
@@ -45,8 +49,28 @@ function monthBounds(year: number, month0: number): [string, string] {
   const last = new Date(Date.UTC(year, month0 + 1, 0)).toISOString().slice(0, 10);
   return [first, last];
 }
-const fmt = (d: string) =>
-  new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const ymd = (d: string) => {
+  const [y, m, day] = d.split("-").map(Number);
+  return { y, m, d: day };
+};
+/** "10 Dec 2026", "1–31 Dec 2026", "24 Nov – 7 Dec 2026", "28 Dec 2026 – 3 Jan 2027"; without the year when `year` is false
+ *  (a span across two years always shows both). */
+export function spanText(from: string, to: string, year = true): string {
+  const a = ymd(from), b = ymd(to);
+  const y = year ? ` ${b.y}` : "";
+  if (from === to) return `${a.d} ${MON[a.m - 1]}${y}`;
+  if (a.y !== b.y) return `${a.d} ${MON[a.m - 1]} ${a.y} – ${b.d} ${MON[b.m - 1]} ${b.y}`;
+  if (a.m === b.m) return `${a.d}–${b.d} ${MON[a.m - 1]}${y}`;
+  return `${a.d} ${MON[a.m - 1]} – ${b.d} ${MON[b.m - 1]}${y}`;
+}
+/** True when from–to is exactly one calendar month. */
+function wholeMonth(from: string, to: string): boolean {
+  const a = ymd(from);
+  const [f, t] = monthBounds(a.y, a.m - 1);
+  return from === f && to === t;
+}
 
 /** Reads ?range=…&from=…&to=… (defaults to This month). */
 export function parseRange(sp: { range?: string | null; from?: string | null; to?: string | null }, nowMs = Date.now()): OverviewRange {
@@ -90,30 +114,104 @@ export function parseRange(sp: { range?: string | null; from?: string | null; to
       break;
   }
 
-  if (!from || !to) return { key, from: null, to: null, gte: null, lt: null, label: "All time", stamp: "all" };
+  if (!from || !to) return { key, from: null, to: null, gte: null, lt: null, scope: "all posts since go-live", short: "all", stamp: "all" };
   const preset = RANGE_OPTIONS.find((o) => o.value === key)!.label;
-  const span = from === to ? fmt(from) : `${fmt(from)} – ${fmt(to)}`;
+  const span = spanText(from, to);
   return {
     key,
     from,
     to,
     gte: dateWindow(from).gte,
     lt: dateWindow(to).lt,
-    label: key === "custom" ? span : `${preset} · ${span}`,
+    scope: key === "custom" ? span : `${span} (${preset})`,
+    short: wholeMonth(from, to) ? `${MON[ymd(from).m - 1]} ${ymd(from).y}` : spanText(from, to, false),
     stamp: `${from}_to_${to}`,
   };
 }
 
-/** URL query for a range (what the page and the export links carry). */
-export function rangeQuery(r: OverviewRange): string {
+// ── filters ──────────────────────────────────────────────────────────────────────────────────────
+export const CHANNEL_OPTIONS = ["Student Whatsapp", "Parent Whatsapp", "Student App", "Parent App"];
+export const STATUS_OPTIONS: { value: string; label: string }[] = [
+  { value: "pending", label: "Pending" },
+  { value: "in_progress", label: "In progress" },
+  { value: "published", label: "Published" },
+  { value: "blocked", label: "Blocked" },
+  { value: "restricted", label: "Restricted" },
+  { value: "overdue", label: "Overdue" },
+];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** What the URL asks for (?uni=<code>&channel=…&status=…&by=<user id>); invalid values are ignored ("All"). */
+export type FilterParams = { uni: string | null; channel: string | null; status: string | null; by: string | null };
+
+export function parseFilters(sp: { uni?: string | null; channel?: string | null; status?: string | null; by?: string | null }): FilterParams {
+  return {
+    uni: sp.uni?.trim() ? sp.uni.trim() : null,
+    channel: sp.channel && CHANNEL_OPTIONS.includes(sp.channel) ? sp.channel : null,
+    status: sp.status && STATUS_OPTIONS.some((o) => o.value === sp.status) ? sp.status : null,
+    by: sp.by && UUID.test(sp.by) ? sp.by : null,
+  };
+}
+
+/** Filters resolved against the database: the university (visible ones only) and the creator's name. */
+export type OverviewFilters = FilterParams & { universityId: string | null; universityName: string | null; byName: string | null };
+
+export async function resolveFilters(supabase: SupabaseClient, p: FilterParams): Promise<OverviewFilters> {
+  const [{ data: u }, { data: who }] = await Promise.all([
+    p.uni
+      ? supabase.from("universities").select("id, name").eq("code", p.uni).eq("hidden", false).maybeSingle()
+      : Promise.resolve({ data: null }),
+    p.by ? supabase.from("app_users").select("full_name, email").eq("id", p.by).maybeSingle() : Promise.resolve({ data: null }),
+  ]);
+  return {
+    ...p,
+    uni: u ? p.uni : null, // unknown / hidden / concealed university → All universities
+    universityId: (u?.id as string | undefined) ?? null,
+    universityName: (u?.name as string | undefined) ?? null,
+    byName: p.by ? ((who?.full_name as string | null) || (who?.email as string | null) || "unknown") : null,
+  };
+}
+
+export const anyFilter = (f: FilterParams) => !!(f.uni || f.channel || f.status || f.by);
+
+/** "University: NIU · Channel: Student App · Status: Overdue · Created by: …" — or "all universities, all channels". */
+export function filtersText(f: OverviewFilters): string {
+  const bits = [
+    f.universityName && `University: ${f.universityName}`,
+    f.channel && `Channel: ${f.channel}`,
+    f.status && `Status: ${STATUS_OPTIONS.find((o) => o.value === f.status)?.label ?? f.status}`,
+    f.by && `Created by: ${f.byName}`,
+  ].filter(Boolean);
+  return bits.length ? bits.join(" · ") : "all universities, all channels";
+}
+
+/** URL query for the range + filters (what the page links and the export links carry). */
+export function overviewQuery(r: OverviewRange, f: FilterParams): string {
   const p = new URLSearchParams({ range: r.key });
   if (r.key === "custom" && r.from && r.to) {
     p.set("from", r.from);
     p.set("to", r.to);
   }
+  if (f.uni) p.set("uni", f.uni);
+  if (f.channel) p.set("channel", f.channel);
+  if (f.status) p.set("status", f.status);
+  if (f.by) p.set("by", f.by);
   return p.toString();
 }
 
+/** Admins who created posts (live posts only, as the row rules show them), for the "Created by" filter. */
+export async function loadCreators(supabase: SupabaseClient): Promise<{ id: string; name: string }[]> {
+  const { data: admins } = await supabase.from("app_users").select("id, full_name, email").eq("role", "admin");
+  const out = await Promise.all(
+    (admins ?? []).map(async (a) => {
+      const { count } = await supabase.from("tasks").select("id", { count: "exact", head: true }).eq("created_source_by", a.id as string);
+      return count ? { id: a.id as string, name: ((a.full_name as string | null) || (a.email as string | null) || "unknown") } : null;
+    }),
+  );
+  return out.filter((x): x is { id: string; name: string } => !!x).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// ── counts ───────────────────────────────────────────────────────────────────────────────────────
 export type UniRow = {
   university_id: string;
   university: string;
@@ -127,20 +225,42 @@ export type UniRow = {
   overdue: number;
 };
 
+/** The few filter methods used here (keeps TypeScript from expanding the full query-builder types). */
+interface FilterQuery {
+  eq(col: string, v: string): FilterQuery;
+  in(col: string, v: string[]): FilterQuery;
+  lt(col: string, v: string): FilterQuery;
+  gte(col: string, v: string): FilterQuery;
+  contains(col: string, v: string[]): FilterQuery;
+}
+/** Adds the range + filters to a tasks query (`prefix` = "tasks." when filtering through an embedded join). */
+function applyFilters<T>(query: T, r: OverviewRange, f: OverviewFilters, nowIso: string, prefix = ""): T {
+  let q = query as unknown as FilterQuery;
+  if (r.gte && r.lt) q = q.gte(`${prefix}publish_at`, r.gte).lt(`${prefix}publish_at`, r.lt);
+  if (f.universityId) q = q.eq(`${prefix}university_id`, f.universityId);
+  if (f.channel) q = q.contains(`${prefix}channels`, [f.channel]); // a multi-channel post matches if it includes it
+  if (f.by) q = q.eq(`${prefix}created_source_by`, f.by);
+  // Overdue = pending or in progress and past the publish time (same as the Overdue card / the view)
+  if (f.status === "overdue") q = q.in(`${prefix}execution_status`, ["pending", "in_progress"]).lt(`${prefix}publish_at`, nowIso);
+  else if (f.status) q = q.eq(`${prefix}execution_status`, f.status);
+  return q as unknown as T;
+}
+
 /**
- * Per-university post counts for the range — same definitions as the
- * task_status_by_university view (overdue = pending / in progress and past the
- * publish time). All = the view itself (unchanged). A date range counts posts whose
- * publish time falls in it (posts with no publish time only show under All).
- * Row rules apply as for the view (archived / concealed rows are left out).
+ * Per-university post counts for the range + filters — same definitions as the task_status_by_university
+ * view (overdue = pending / in progress and past the publish time). Date All + no filter = the view itself.
+ * A date range counts posts whose publish time falls in it. With a university filter only that university's
+ * row is listed; otherwise every university (as the view), zeros included.
  */
-export async function loadUniversityCounts(supabase: SupabaseClient, r: OverviewRange): Promise<{ rows: UniRow[]; error?: string }> {
-  if (!r.gte || !r.lt) {
+export async function loadUniversityCounts(supabase: SupabaseClient, r: OverviewRange, f: OverviewFilters): Promise<{ rows: UniRow[]; error?: string }> {
+  if (!r.gte && !anyFilter(f)) {
     const { data, error } = await supabase.from("task_status_by_university").select("*").order("total", { ascending: false });
     return { rows: (data ?? []) as UniRow[], error: error?.message };
   }
 
-  const { data: unis, error: uErr } = await supabase.from("universities").select("id, name, code").order("name");
+  let uq = supabase.from("universities").select("id, name, code").order("name");
+  if (f.universityId) uq = uq.eq("id", f.universityId);
+  const { data: unis, error: uErr } = await uq;
   if (uErr) return { rows: [], error: uErr.message };
   const byId = new Map<string, UniRow>(
     (unis ?? []).map((u) => [
@@ -150,12 +270,12 @@ export async function loadUniversityCounts(supabase: SupabaseClient, r: Overview
   );
 
   const now = Date.now();
+  const nowIso = new Date(now).toISOString();
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await supabase
-      .from("tasks")
-      .select("id, university_id, execution_status, publish_at")
-      .gte("publish_at", r.gte)
-      .lt("publish_at", r.lt)
+    const { data, error } = await applyFilters(
+      supabase.from("tasks").select("id, university_id, execution_status, publish_at"),
+      r, f, nowIso,
+    )
       .order("id")
       .range(from, from + 999);
     if (error) return { rows: [], error: error.message };
@@ -165,7 +285,7 @@ export async function loadUniversityCounts(supabase: SupabaseClient, r: Overview
       const s = t.execution_status as string;
       if (s === "pending" || s === "in_progress" || s === "published" || s === "blocked" || s === "restricted") row[s] += 1;
       row.total += 1;
-      if ((s === "pending" || s === "in_progress") && Date.parse(t.publish_at as string) < now) row.overdue += 1;
+      if ((s === "pending" || s === "in_progress") && t.publish_at && Date.parse(t.publish_at as string) < now) row.overdue += 1;
     }
     if (!data || data.length < 1000) break;
   }
@@ -174,18 +294,16 @@ export async function loadUniversityCounts(supabase: SupabaseClient, r: Overview
   return { rows };
 }
 
-/** Failed reminders for posts in the range (All = every failed reminder, as before). */
-export async function loadFailedCount(supabase: SupabaseClient, r: OverviewRange): Promise<number> {
-  if (!r.gte || !r.lt) {
+/** Failed reminders for the posts in the range + filters (date All + no filter = every failed reminder, as before). */
+export async function loadFailedCount(supabase: SupabaseClient, r: OverviewRange, f: OverviewFilters): Promise<number> {
+  if (!r.gte && !anyFilter(f)) {
     const { count } = await supabase.from("reminder_jobs").select("*", { count: "exact", head: true }).eq("status", "failed");
     return count ?? 0;
   }
-  const { count } = await supabase
-    .from("reminder_jobs")
-    .select("id, tasks!inner(publish_at)", { count: "exact", head: true })
-    .eq("status", "failed")
-    .gte("tasks.publish_at", r.gte)
-    .lt("tasks.publish_at", r.lt);
+  const { count } = await applyFilters(
+    supabase.from("reminder_jobs").select("id, tasks!inner(id)", { count: "exact", head: true }).eq("status", "failed"),
+    r, f, new Date().toISOString(), "tasks.",
+  );
   return count ?? 0;
 }
 
