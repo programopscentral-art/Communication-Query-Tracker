@@ -1,21 +1,15 @@
 import * as XLSX from "xlsx";
 import { requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+import { parseRange, loadUniversityCounts, sumRows, type UniRow } from "@/lib/overview";
 
-// Export the Overview "By university" table as Excel or CSV — the same rows and
-// columns the Overview page shows, plus a totals row. Read-only: full admins and
-// read-only admins may export.
+// Export the Overview "By university" table as Excel or CSV — the same rows, columns and
+// publish-date range the Overview page shows (same loader, lib/overview.ts), plus an
+// "All universities" totals row. Read-only: full admins and read-only admins may export.
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
-type Row = {
-  university: string;
-  pending: number;
-  in_progress: number;
-  published: number;
-  blocked: number;
-  total: number;
-  overdue: number;
-};
+type Row = Pick<UniRow, "university" | "pending" | "in_progress" | "published" | "blocked" | "total" | "overdue">;
 
 const COLUMNS: { header: string; width: number; get: (r: Row) => string | number }[] = [
   { header: "University", width: 34, get: (r) => r.university },
@@ -35,32 +29,17 @@ const csvCell = (v: string | number) => `"${csvSafe(String(v)).replace(/"/g, '""
 
 export async function GET(req: Request) {
   await requireAdmin(); // full or read-only admin — exporting only reads
-  const format = new URL(req.url).searchParams.get("format") === "csv" ? "csv" : "xlsx";
+  const sp = new URL(req.url).searchParams;
+  const format = sp.get("format") === "csv" ? "csv" : "xlsx";
+  const range = parseRange({ range: sp.get("range"), from: sp.get("from"), to: sp.get("to") });
   const supabase = await createClient();
 
-  const { data, error } = await supabase
-    .from("task_status_by_university")
-    .select("*")
-    .order("total", { ascending: false });
-  if (error) return new Response(`Export failed: ${error.message}`, { status: 500 });
+  const { rows: list, error } = await loadUniversityCounts(supabase, range);
+  if (error) return new Response(`Export failed: ${error}`, { status: 500 });
 
-  const list = (data ?? []) as Row[];
-  const totals: Row = list.reduce(
-    (a, r) => ({
-      university: a.university,
-      pending: a.pending + r.pending,
-      in_progress: a.in_progress + r.in_progress,
-      published: a.published + r.published,
-      blocked: a.blocked + r.blocked,
-      overdue: a.overdue + r.overdue,
-      total: a.total + r.total,
-    }),
-    { university: "All universities", pending: 0, in_progress: 0, published: 0, blocked: 0, overdue: 0, total: 0 },
-  );
-
+  const totals: Row = { university: "All universities", ...sumRows(list) };
   const table = [COLUMNS.map((c) => c.header), ...[...list, totals].map((r) => COLUMNS.map((c) => c.get(r)))];
-  const stamp = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-  const filename = `pingboard-overview_${stamp}.${format}`;
+  const filename = `pingboard-overview_${range.stamp}.${format}`;
 
   if (format === "csv") {
     const body = "﻿" + table.map((line) => line.map(csvCell).join(",")).join("\r\n");

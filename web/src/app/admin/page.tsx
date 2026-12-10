@@ -3,46 +3,24 @@ import { requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { Reveal, RevealGroup } from "@/components/ui/Reveal";
 import { StatCard } from "@/components/ui/StatCard";
+import { ParamSelect } from "@/components/ParamSelect";
+import { RANGE_OPTIONS, parseRange, rangeQuery, loadUniversityCounts, loadFailedCount, sumRows } from "@/lib/overview";
 
-type Row = {
-  university_id: string;
-  university: string;
-  code: string;
-  pending: number;
-  in_progress: number;
-  published: number;
-  blocked: number;
-  restricted: number;
-  total: number;
-  overdue: number;
-};
+type SP = { range?: string; from?: string; to?: string };
 
-export default async function AdminHome() {
+export default async function AdminHome({ searchParams }: { searchParams: Promise<SP> }) {
   await requireAdmin();
+  const sp = await searchParams;
   const supabase = await createClient();
 
-  const { data: rows } = await supabase
-    .from("task_status_by_university")
-    .select("*")
-    .order("total", { ascending: false });
-
-  const list = (rows ?? []) as Row[];
-  const t = list.reduce(
-    (a, r) => ({
-      pending: a.pending + r.pending,
-      in_progress: a.in_progress + r.in_progress,
-      published: a.published + r.published,
-      blocked: a.blocked + r.blocked,
-      overdue: a.overdue + r.overdue,
-      total: a.total + r.total,
-    }),
-    { pending: 0, in_progress: 0, published: 0, blocked: 0, overdue: 0, total: 0 },
-  );
-
-  const { count: failedCount } = await supabase
-    .from("reminder_jobs")
-    .select("*", { count: "exact", head: true })
-    .eq("status", "failed");
+  // Publish-date filter (IST days; default This month) — applies to everything below and to the export.
+  const range = parseRange(sp);
+  const [{ rows: list }, failedCount] = await Promise.all([
+    loadUniversityCounts(supabase, range),
+    loadFailedCount(supabase, range),
+  ]);
+  const t = sumRows(list);
+  const exportQs = rangeQuery(range);
 
   const seg = [
     { label: "Published", val: t.published, color: "var(--color-success)" },
@@ -65,26 +43,43 @@ export default async function AdminHome() {
               Announcement bar →
             </Link>
             <p className="font-ui text-sm text-muted">{list.length} universities · live</p>
-            <div className="flex items-center gap-2">
-              <a href="/admin/overview/export?format=xlsx" className="rounded-full border border-line px-3.5 py-2 font-ui text-xs font-semibold text-ink hover:border-accent hover:text-accent">
-                ⬇ Excel
-              </a>
-              <a href="/admin/overview/export?format=csv" className="rounded-full border border-line px-3.5 py-2 font-ui text-xs font-semibold text-ink hover:border-accent hover:text-accent">
-                ⬇ CSV
-              </a>
-            </div>
           </div>
         </div>
       </Reveal>
 
+      {/* publish-date filter + export (the export carries the same range) */}
+      <Reveal delay={0.05} className="mt-6 flex flex-wrap items-center gap-3">
+        <ParamSelect param="range" label="Publish date" options={RANGE_OPTIONS} current={range.key} />
+        {range.key === "custom" && (
+          <form className="flex flex-wrap items-center gap-2" action="/admin" method="get">
+            <input type="hidden" name="range" value="custom" />
+            <input type="date" name="from" defaultValue={range.from ?? ""} aria-label="From date" className="filter-input" />
+            <span className="font-ui text-sm text-muted">to</span>
+            <input type="date" name="to" defaultValue={range.to ?? ""} aria-label="To date" className="filter-input" />
+            <button type="submit" className="rounded-full border border-line px-3.5 py-2 font-ui text-xs font-semibold text-ink hover:border-accent hover:text-accent">
+              Apply
+            </button>
+          </form>
+        )}
+        <span className="font-ui text-sm text-muted">Posts by publish date: {range.label}</span>
+        <div className="ml-auto flex items-center gap-2">
+          <a href={`/admin/overview/export?${exportQs}&format=xlsx`} className="rounded-full border border-line px-3.5 py-2 font-ui text-xs font-semibold text-ink hover:border-accent hover:text-accent">
+            ⬇ Excel
+          </a>
+          <a href={`/admin/overview/export?${exportQs}&format=csv`} className="rounded-full border border-line px-3.5 py-2 font-ui text-xs font-semibold text-ink hover:border-accent hover:text-accent">
+            ⬇ CSV
+          </a>
+        </div>
+      </Reveal>
+
       {/* stat row */}
-      <RevealGroup className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <RevealGroup className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <StatCard label="Total" value={t.total} tone="ink" />
         <StatCard label="Pending" value={t.pending} tone="amber" />
         <StatCard label="In Progress" value={t.in_progress} tone="blue" />
         <StatCard label="Overdue" value={t.overdue} tone="red" hint="past publish time" />
         <StatCard label="Blocked" value={t.blocked} tone="red" />
-        <StatCard label="Failed pings" value={failedCount ?? 0} tone="muted" />
+        <StatCard label="Failed pings" value={failedCount} tone="muted" />
       </RevealGroup>
 
       {/* distribution bar */}
