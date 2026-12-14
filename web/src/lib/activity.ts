@@ -130,7 +130,7 @@ const FIELD_LABEL: Record<string, string> = {
   team: "team", update_type: "update type", category: "category", priority: "priority",
   channel: "channel", content_type: "content type", target_audience: "audience",
   message: "message", poster: "poster", publish_at: "publish time",
-  special_instructions: "instructions", university: "university",
+  special_instructions: "instructions", university: "university", batches: "batches",
 };
 
 /** Human-readable summary of an audit_log `changes` payload. */

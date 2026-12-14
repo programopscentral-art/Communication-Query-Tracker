@@ -8,11 +8,11 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { requireAppUser, requireAdmin, requireWriteAdmin, isFullAdmin, READ_ONLY_MESSAGE } from "@/lib/auth";
 import { adminEmailProblem } from "@/lib/adminEmail";
 import { runSheetSync, describeSync, recordSyncStatus } from "@/lib/sheetSync";
-import { toE164 } from "@/lib/format";
-import { batchesFromForm } from "@/lib/batches";
-import { lockReason, isLockError } from "@/lib/postLock";
+import { toE164, utcToIstLocalInput } from "@/lib/format";
+import { batchesFromForm, sameBatches } from "@/lib/batches";
+import { lockReason, isLockError, isTooSoon } from "@/lib/postLock";
 import { isLinkOrNA, LINK_MESSAGE } from "@/lib/links";
-import { channelsFromForm, firstMissingChannel, tickToPublishMessage, CHANNEL_JOIN, isCombinedChannelName, ONE_CHANNEL_MESSAGE } from "@/lib/channels";
+import { channelsFromForm, sameChannels, firstMissingChannel, tickToPublishMessage, CHANNEL_JOIN, isCombinedChannelName, ONE_CHANNEL_MESSAGE } from "@/lib/channels";
 
 const s = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 
@@ -112,35 +112,72 @@ export async function deleteProof(_prev: StatusState, formData: FormData): Promi
 // The post "Send reminder now" (sendReminderNow → enqueue_manual_reminder) was removed
 // on 2026-12-01 (migration 0052 revokes the database function too).
 
+/** Fields a full admin can change on a post after creation (0073). University and team are read-only
+ *  (the database refuses them, PB031); status / issue / actual publish time are updated on the post page. */
+const EDIT_TEXT_FIELDS = [
+  "update_type", "category", "priority", "content_type",
+  "target_audience", "message_content", "poster_drive_link", "special_instructions",
+] as const;
 const sameText = (a: unknown, b: unknown) =>
   String(a ?? "").replace(/\r\n/g, "\n").trim() === String(b ?? "").replace(/\r\n/g, "\n").trim();
 
-/** Admin-only edit of a post — since 0066 ONLY its message (every other field is read-only after creation;
- *  the database refuses them too). Keeps source_key stable so a later sheet sync won't re-insert the row.
- *  Saved only when it changed, so "Edited" (0063) and History reflect real changes. Locked posts (PB-02:
- *  not pending, or less than 30 minutes to publish) are refused here and by the database; the post page says why. */
+/** Admin-only edit of a post (0073: every field except university and team). Keeps source_key stable so a later
+ *  sheet sync won't re-insert the row. Saves only the fields that changed, so "Edited" (0063) and History reflect
+ *  real changes; a changed publish time re-plans the reminders (database trigger). Locked posts (PB-02: not
+ *  pending, or less than 30 minutes to publish) are refused here and by the database; the post page says why.
+ *  A refused value sends the admin back to the edit page with the reason (?error=…); nothing is saved. */
 export async function updateTaskFull(formData: FormData) {
   await requireWriteAdmin();
   const supabase = await createClient();
   const id = s(formData, "task_id");
   const code = s(formData, "code");
   const postPage = `/u/${code}/task/${id}`;
+  const back = (why: string) => redirect(`${postPage}/edit?error=${why}`);
 
   const { data: cur } = await supabase
     .from("tasks")
-    .select("execution_status, publish_at, message_content")
+    .select(`execution_status, publish_at, batches, channels, ${EDIT_TEXT_FIELDS.join(", ")}`)
     .eq("id", id)
     .maybeSingle();
   if (!cur) redirect(`/u/${code}`);
   const current = cur as unknown as Record<string, unknown>;
   if (lockReason(current.execution_status as string, current.publish_at as string | null)) redirect(postPage);
 
-  // Only the message is read from the form; any other field sent is ignored.
-  const message = s(formData, "message_content") || null;
-  if (!sameText(message, current.message_content)) {
-    const { error } = await supabase.from("tasks").update({ message_content: message }).eq("id", id);
+  const form: Record<(typeof EDIT_TEXT_FIELDS)[number], string | null> = {
+    update_type: s(formData, "update_type") || null,
+    category: s(formData, "category") || null,
+    priority: s(formData, "priority") || "Normal",
+    content_type: s(formData, "content_type") || null,
+    target_audience: s(formData, "target_audience") || null,
+    message_content: s(formData, "message_content") || null,
+    poster_drive_link: s(formData, "poster_drive_link") || null,
+    special_instructions: s(formData, "special_instructions") || null,
+  };
+  const patch: Record<string, unknown> = {};
+  for (const f of EDIT_TEXT_FIELDS) {
+    // a post stored without a priority shows "Normal" in the picker; leaving it is not a change
+    if (f === "priority" && current.priority == null && form.priority === "Normal") continue;
+    if (!sameText(form[f], current[f])) patch[f] = form[f];
+  }
+  const publishInput = s(formData, "publish_at");
+  if (publishInput !== utcToIstLocalInput(current.publish_at as string | null)) patch.publish_at = istLocalToUTC(publishInput || null);
+  const batches = batchesFromForm(formData.getAll("batches"));
+  if (!sameBatches(batches, current.batches as string[] | null)) patch.batches = batches;
+  // PB-05 (0065): channels are a list; the database keeps the channel text and the checklist ticks in step.
+  const channels = channelsFromForm(formData.getAll("channels"));
+  if (!sameChannels(channels, current.channels as string[] | null)) patch.channels = channels;
+
+  // 0073: the same checks the database makes, so the admin gets the reason on the form.
+  if ("publish_at" in patch && (!patch.publish_at || isTooSoon(patch.publish_at as string))) back("publish_soon");
+  if ("channels" in patch && !patch.channels) back("no_channel");
+  if ("poster_drive_link" in patch && !isLinkOrNA(patch.poster_drive_link as string | null)) back("poster_link");
+
+  if (Object.keys(patch).length) {
+    const { error } = await supabase.from("tasks").update(patch).eq("id", id);
     if (error) {
       if (isLockError(error)) redirect(postPage); // locked in the meantime — the post page says why
+      if (error.code === "PB032") back("poster_link");
+      if (error.code === "22023") back(/channel/i.test(error.message) ? "no_channel" : "publish_soon");
       throw new Error(error.message);
     }
   }

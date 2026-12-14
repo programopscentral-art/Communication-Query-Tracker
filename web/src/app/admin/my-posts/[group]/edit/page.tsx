@@ -2,19 +2,25 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireAdmin, isFullAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { fmtIST } from "@/lib/format";
+import { utcToIstLocalInput } from "@/lib/format";
 import { Reveal } from "@/components/ui/Reveal";
+import type { Opt } from "@/components/DynamicSelect";
 import { GroupEditForm } from "@/components/GroupEditForm";
-import { GROUP_READONLY_FIELDS, commonValue, messageStart, type GroupReadonlyField } from "@/lib/myPosts";
+import { GROUP_TEXT_FIELDS, commonValue, messageStart, type GroupFormValues, type GroupTextField } from "@/lib/myPosts";
 import { lockReason, LOCKED_SOON } from "@/lib/postLock";
-import { formatChannels } from "@/lib/channels";
-import { formatBatches } from "@/lib/batches";
-import { getActiveBatches } from "@/lib/activeBatches";
+
+async function refOpts(supabase: Awaited<ReturnType<typeof createClient>>, table: string, keep: string[] = []): Promise<Opt[]> {
+  // Hidden values (Admin → Lists, 0054) are left out — except ones these posts already have.
+  const { data } = await supabase.from(table).select("*").order("sort_order").order("value");
+  return (data ?? [])
+    .filter((r) => !(r as { hidden?: boolean }).hidden || keep.includes(r.value as string))
+    .map((r) => ({ value: r.value as string, label: r.value as string }));
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** My posts → Edit all (0062). Full admins only; read-only admins go back to My posts. Since 0066 only the
- *  message can be changed; the other fields are shown read-only. */
+/** My posts → Edit all (0062). Full admins only; read-only admins go back to My posts. Since 0073 every field can be
+ *  changed except universities and team (shown read-only); only the fields changed are saved. */
 export default async function EditPostGroup({ params, searchParams }: { params: Promise<{ group: string }>; searchParams: Promise<{ who?: string }> }) {
   const { group } = await params;
   const { who } = await searchParams;
@@ -25,12 +31,12 @@ export default async function EditPostGroup({ params, searchParams }: { params: 
   const { data: rows } = UUID.test(group)
     ? await supabase
         .from("tasks")
-        .select(`id, execution_status, publish_at, batches, channel, channels, message_content, ${GROUP_READONLY_FIELDS.join(", ")}, universities(name)`)
+        .select(`id, execution_status, publish_at, batches, channels, team, ${GROUP_TEXT_FIELDS.join(", ")}, universities(name)`)
         .eq("post_group_id", group)
     : { data: [] };
-  const posts = (rows ?? []) as unknown as (Record<GroupReadonlyField, string | null> & {
-    id: string; execution_status: string; publish_at: string | null; batches: string[] | null; channel: string | null; channels: string[] | null;
-    message_content: string | null; universities: { name: string } | null;
+  const posts = (rows ?? []) as unknown as (Record<GroupTextField, string | null> & {
+    id: string; execution_status: string; publish_at: string | null; batches: string[] | null; channels: string[] | null;
+    team: string | null; universities: { name: string } | null;
   })[];
   // PB-02 (0063): only pending posts more than 30 minutes before publishing can be edited.
   const now = Date.now();
@@ -63,33 +69,43 @@ export default async function EditPostGroup({ params, searchParams }: { params: 
     );
   }
 
-  // Prefill the message from the pending posts (the one most of them have); the rest is shown read-only.
-  const msg = commonValue(pending.map((p) => p.message_content ?? ""));
-  const activeBatches = await getActiveBatches();
-  const orig = { message_content: msg.value ?? "" };
-  const show = (vals: string[]): [string | null, string | undefined] => {
-    const c = commonValue(vals);
-    return [c.value || null, c.varies ? "differs between universities" : undefined];
-  };
-  const row = (label: string, vals: string[]): [string, string | null, string?] => {
-    const [v, note] = show(vals);
-    return note ? [label, v, note] : [label, v];
-  };
+  // Prefill from the pending posts: the value most of them have; flag fields where they differ. A field left
+  // alone is not saved, so each university keeps its own value.
+  const varies: string[] = [];
+  const orig = {} as GroupFormValues;
+  for (const f of GROUP_TEXT_FIELDS) {
+    const c = commonValue(pending.map((p) => p[f] ?? ""));
+    orig[f] = f === "priority" ? c.value || "Normal" : (c.value ?? "");
+    if (c.varies) varies.push(f);
+  }
+  const pub = commonValue(pending.map((p) => utcToIstLocalInput(p.publish_at)));
+  orig.publish_at = pub.value ?? "";
+  if (pub.varies) varies.push("publish_at");
+  const bat = commonValue(pending.map((p) => p.batches ?? []), (b) => JSON.stringify([...b].sort()));
+  orig.batches = bat.value && bat.value.length ? bat.value : null;
+  if (bat.varies) varies.push("batches");
+  // PB-05: channels are compared as a set (order doesn't matter)
+  const chs = commonValue(pending.map((p) => p.channels ?? []), (b) => JSON.stringify([...b].sort()));
+  orig.channels = chs.value && chs.value.length ? chs.value : null;
+  if (chs.varies) varies.push("channels");
+  const publishIso = pending.find((p) => utcToIstLocalInput(p.publish_at) === orig.publish_at)?.publish_at ?? null;
+
+  const team = commonValue(pending.map((p) => p.team ?? ""));
   const readOnly: [string, string | null, string?][] = [
     ["Universities", pending.map((p) => p.universities?.name ?? "—").sort().join(", ")],
-    row("Team", pending.map((p) => p.team ?? "")),
-    row("Update Type", pending.map((p) => p.update_type ?? "")),
-    row("Category", pending.map((p) => p.category ?? "")),
-    row("Priority", pending.map((p) => p.priority ?? "")),
-    row("Channels", pending.map((p) => formatChannels(p.channels, p.channel))),
-    row("Content Type", pending.map((p) => p.content_type ?? "")),
-    row("Target Audience", pending.map((p) => p.target_audience ?? "")),
-    row("Batches", pending.map((p) => formatBatches(p.batches, activeBatches))),
-    row("Publish At (IST)", pending.map((p) => (p.publish_at ? fmtIST(p.publish_at) : ""))),
-    row("Poster Drive link", pending.map((p) => p.poster_drive_link ?? "")),
-    row("Special Instructions", pending.map((p) => p.special_instructions ?? "")),
+    team.varies ? ["Team", team.value || null, "differs between universities"] : ["Team", team.value || null],
   ];
-  const publishIso = pending[0]?.publish_at ?? null;
+
+  const allBatches = [...new Set(pending.flatMap((p) => p.batches ?? []))];
+  const [updateType, category, priority, channel, contentType, audience, batches] = await Promise.all([
+    refOpts(supabase, "ref_update_type"),
+    refOpts(supabase, "ref_category"),
+    refOpts(supabase, "ref_priority"),
+    refOpts(supabase, "ref_channel"),
+    refOpts(supabase, "ref_content_type"),
+    refOpts(supabase, "ref_target_audience"),
+    refOpts(supabase, "ref_batch", allBatches),
+  ]);
 
   return shell(
     <GroupEditForm
@@ -98,7 +114,7 @@ export default async function EditPostGroup({ params, searchParams }: { params: 
       back={back}
       orig={orig}
       publishIso={publishIso}
-      messageVaries={msg.varies}
+      varies={varies}
       readOnly={readOnly}
       summary={{
         message: messageStart(orig.message_content, 120),
@@ -109,6 +125,7 @@ export default async function EditPostGroup({ params, searchParams }: { params: 
         locked: lockedSoon.length,
         lockedNames: lockedSoon.map((p) => p.universities?.name ?? "—").sort(),
       }}
+      options={{ updateType, category, priority, channel, contentType, audience, batches }}
     />,
   );
 }

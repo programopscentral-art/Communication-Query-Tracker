@@ -1,4 +1,4 @@
-/** 0066: a post's fields other than the message, shown read-only on the edit pages. */
+/** A post's fields that can't change after creation (since 0073: universities and team), shown read-only on the edit pages. */
 export const READ_ONLY_HINT = "To change these, delete the post and create it again.";
 
 export function ReadOnlyPostFields({ rows }: { rows: [label: string, value: string | null | undefined, note?: string][] }) {
