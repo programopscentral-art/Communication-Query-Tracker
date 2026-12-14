@@ -14,6 +14,7 @@ import { loadTeamsSettings } from "@/lib/teamsSender";
 import { buildEventReportCard, eventWhen, inQuietWindow, isTaggableEmail, scrub, reportCardFields } from "@/lib/teamsCard";
 import { reportNowRefusal } from "@/lib/permissions";
 import { isLinkOrNA, sameLink, LINK_MESSAGE } from "@/lib/links";
+import { REVIEW_REMARKS_MAX } from "@/lib/events";
 
 // Event Reports actions. All return a message state (useActionState) instead of
 // throwing, so problems show inline — never the error page.
@@ -159,36 +160,66 @@ export async function saveEventReport(_prev: EventFormState, fd: FormData): Prom
 
   // Save (as before). PB-10: link fields are checked only when they change; an unchanged link (even an old sheet value
   // like "Diwali event photos") is left out of the save, so it never blocks the report. The database re-checks (0067).
-  const linkKeys = STAFF_REPORT_FIELDS.filter((f) => f.kind === "link").map((f) => f.key);
-  const { data: cur } = await supabase.from("events").select(linkKeys.join(", ")).eq("id", id).maybeSingle();
-  const curLinks = (cur ?? {}) as unknown as Record<string, string | null>;
+  const { data: cur } = await supabase
+    .from("events")
+    .select(`${REPORT_FIELD_COLS}, report_status, title, university_id, universities(name)`)
+    .eq("id", id)
+    .maybeSingle();
+  const curVals = (cur ?? {}) as unknown as Record<string, string | null>;
 
   const patch: Record<string, unknown> = {};
+  const changed: string[] = [];
   // The description is the admin's (read-only here), so it's never part of the staff save.
   for (const f of STAFF_REPORT_FIELDS) {
     const v = s(fd, f.key);
     if (f.kind === "link") {
-      if (sameLink(v, curLinks[f.key])) continue;
+      if (sameLink(v, curVals[f.key])) continue;
       if (!isLinkOrNA(v)) return err(`${f.label}: ${LINK_MESSAGE}`);
     }
     patch[f.key] = orNull(v);
+    if ((orNull(v) ?? "") !== String(curVals[f.key] ?? "").trim()) changed.push(f.label);
   }
   const { data, error } = await supabase.from("events").update(patch).eq("id", id).select("report_filled, report_fields_filled");
-  if (error) return err(["PB032", "PB033", "PB034"].includes(error.code) ? error.message : `Couldn't save the report: ${error.message}`);
+  if (error) return err(["PB032", "PB033", "PB034", "PB035"].includes(error.code) ? error.message : `Couldn't save the report: ${error.message}`);
   if (!data?.length) return err("You can't update this event's report.");
+  // 0072 (user's decision): a full admin may still edit an APPROVED report — recorded in History (which fields).
+  // audit_log is written only by the database and the service connection; the signed-in admin is the actor.
+  if (submitFlow && curVals.report_status === "approved" && changed.length) {
+    const me = await requireAppUser();
+    await createAdminClient().from("audit_log").insert({
+      actor_id: me.id,
+      entity: "event",
+      entity_id: id,
+      action: "report_admin_edit",
+      changes: {
+        event_report: {
+          change: "admin_edited_approved",
+          title: curVals.title ?? undefined,
+          university: (cur as unknown as { universities: { name: string } | null } | null)?.universities?.name,
+          university_id: curVals.university_id ?? undefined,
+          fields: changed,
+        },
+      },
+    });
+  }
   revalidateEvents(code);
   if (submitFlow) return ok(`Report saved (${data[0].report_fields_filled as number} of ${SUBMIT_REPORT_TOTAL} fields filled).`);
   const filled = data[0].report_filled as number;
   return ok(filled >= REPORT_TOTAL ? "Report saved — complete ✓" : `Report saved (${filled}/${REPORT_TOTAL} key fields filled).`);
 }
 
-/** Staff Submit (PB-09): every field filled ("NA" / "N/A" counts), every link valid, then submitted + locked. */
+/** Staff Submit (PB-09): every field filled ("NA" / "N/A" counts), every link valid, then submitted + locked until
+ *  an approver decides (0072). A sent-back report is open again; submitting it = Resubmit. */
 async function submitStaffReport(supabase: Awaited<ReturnType<typeof createClient>>, id: string, code: string, fd: FormData): Promise<EventFormState> {
   const { data: cur } = await supabase.from("events").select("report_status").eq("id", id).maybeSingle();
   if (!cur) return err("This event isn't available to you.");
   if (cur.report_status === "submitted") {
-    return err("This report has been submitted and is locked. Contact the Student Engagement team to change it.");
+    return err("This report has been submitted and is locked while it awaits approval. Contact the Student Engagement team to change it.");
   }
+  if (cur.report_status === "approved") {
+    return err("This report has been approved and is locked. Contact the Student Engagement team to change it.");
+  }
+  const resubmit = cur.report_status === "sent_back";
   const patch: Record<string, unknown> = { report_status: "submitted" };
   const missing: string[] = [];
   for (const f of STAFF_REPORT_FIELDS) {
@@ -201,12 +232,67 @@ async function submitStaffReport(supabase: Awaited<ReturnType<typeof createClien
 
   const { data, error } = await supabase.from("events").update(patch).eq("id", id).select("id");
   if (error) {
-    if (["PB032", "PB033", "PB034"].includes(error.code)) return err(error.message);
+    if (["PB032", "PB033", "PB034", "PB035"].includes(error.code)) return err(error.message);
     return err(`Couldn't submit the report: ${error.message}`);
   }
   if (!data?.length) return err("You can't update this event's report.");
   revalidateEvents(code);
-  return ok("Report submitted ✓ It's now locked — contact the Student Engagement team if something needs changing.");
+  revalidatePath(`/u/${code}`); // the board's "sent back" banner
+  return ok(
+    resubmit
+      ? "Report resubmitted ✓ It's back with the Student Engagement team for approval and locked until they decide."
+      : "Report submitted ✓ It's now awaiting approval and locked — contact the Student Engagement team if something needs changing.",
+  );
+}
+
+// ── Approve / Send back a submitted report (full admins; 0072) ───────────────
+/** Calls review_event_report(): the database checks the approver (is_admin), the status (awaiting approval), the
+ *  remarks, writes History and queues the send-back Teams card (one per person, sent by the Teams sender; during
+ *  quiet hours it waits until they end). */
+export async function reviewEventReport(_prev: EventFormState, fd: FormData): Promise<EventFormState> {
+  const me = await requireAppUser();
+  if (!isFullAdmin(me)) return err("Only full admins can approve or send back reports.");
+  const id = s(fd, "event_id");
+  const decision = s(fd, "decision");
+  const remarks = s(fd, "remarks");
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return err("Unknown event.");
+  if (decision !== "approve" && decision !== "send_back") return err("Choose Approve or Send back.");
+  if (decision === "send_back" && !remarks) return err("Write remarks so the staff know what to fix.");
+  if (remarks.length > REVIEW_REMARKS_MAX) return err(`Keep the remarks under ${REVIEW_REMARKS_MAX} characters (now ${remarks.length}).`);
+
+  const supabase = await createClient();
+  const { data: ev } = await supabase.from("events").select("id, universities(name, code)").eq("id", id).maybeSingle();
+  if (!ev) return err("Event not found.");
+  const uni = ev.universities as unknown as { name: string; code: string } | null;
+
+  const { data, error } = await supabase.rpc("review_event_report", { p_event: id, p_decision: decision, p_remarks: remarks || null });
+  if (error) {
+    if (["42501", "PB033", "PB035", "P0002", "22023"].includes(error.code)) return err(error.message);
+    return err(`Couldn't save the decision: ${error.message}`);
+  }
+  revalidateEvents(uni?.code);
+  revalidatePath(`/admin/events/${id}`);
+  if (uni?.code) {
+    revalidatePath(`/u/${uni.code}`);
+    revalidatePath(`/u/${uni.code}/events/${id}`);
+  }
+  if (decision === "approve") return ok("Report approved ✓ It's locked for the university's staff.");
+
+  const r = (data ?? {}) as { card?: string; recipients?: number };
+  const where = uni?.name ?? "this university";
+  if (r.card === "teams_off") {
+    return ok(`Sent back ✓ The staff can edit and resubmit. No Teams card: Teams is off for ${where} — the remarks are on the event page.`);
+  }
+  if (r.card === "no_recipients") {
+    return ok(`Sent back ✓ The staff can edit and resubmit. No Teams card: nobody at ${where} has “receive reminders” on — the remarks are on the event page.`);
+  }
+  const n = r.recipients ?? 0;
+  const t = await loadTeamsSettings(createAdminClient());
+  const quiet = inQuietWindow(t.quietStart, t.quietEnd);
+  return ok(
+    `Sent back ✓ The staff can edit and resubmit. Teams card to ${n} ${n === 1 ? "person" : "people"} at ${where}` +
+      (quiet ? ` — it's quiet hours, so it goes out at ${t.quietEnd} IST.` : " — it goes out within a minute."),
+  );
 }
 
 // ── Delete (full admin) ──────────────────────────────────────────────────────

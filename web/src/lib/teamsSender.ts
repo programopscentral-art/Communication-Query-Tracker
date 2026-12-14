@@ -42,6 +42,10 @@ import { loadActiveBatches } from "@/lib/batches";
 // Skipped once the report is complete, the event is gone, the university's Teams
 // toggle is off / has no webhook, or the person is inactive. Queued rows wait out
 // quiet hours (as with WhatsApp) and expire 24 h after being queued.
+// 0072: stage "sent_back" = a report the Student Engagement team sent back (queued by
+// review_event_report(), the remarks in the row's message, one round per send-back).
+// It is sent while the report is still sent back (report_done stays true, so that
+// rule doesn't apply) and only for the latest round.
 
 export type TeamsSettings = { enabled: boolean; quietStart: string; quietEnd: string; maxLateMin: number };
 
@@ -59,7 +63,11 @@ export type TaskRow = {
   universities: { id: string; name: string; code: string } | null;
 };
 export type StaffRow = { id: string; name: string; email: string | null; active: boolean };
-export type ClaimedNudge = { id: number; event_id: string; boa_id: string; stage: "due" | "overdue"; attempts: number };
+export type ClaimedNudge = {
+  id: number; event_id: string; boa_id: string; stage: "due" | "overdue" | "sent_back"; attempts: number;
+  /** 0072, sent_back only: the remarks and which send-back this is. */
+  message?: string | null; review_round?: number | null;
+};
 export type EventRow = {
   id: string;
   title: string | null;
@@ -70,6 +78,8 @@ export type EventRow = {
   report_submit_required: boolean;
   report_fields_filled: number;
   report_done: boolean;
+  report_status?: string | null; // 0072
+  report_send_backs?: number | null; // 0072
   universities: { id: string; name: string; code: string } | null;
 } & Record<string, unknown>;
 export type CardLog = {
@@ -345,10 +355,10 @@ async function sendReportReminders(
     tally.failed += rows.length;
   };
 
-  // One card per event per stage.
+  // One card per event per stage (per send-back round for "sent_back").
   const groups = new Map<string, ClaimedNudge[]>();
   for (const n of claimed) {
-    const k = `${n.event_id}|${n.stage}`;
+    const k = `${n.event_id}|${n.stage}|${n.stage === "sent_back" ? n.review_round ?? 0 : ""}`;
     groups.set(k, [...(groups.get(k) ?? []), n]);
   }
 
@@ -360,7 +370,13 @@ async function sendReportReminders(
     const e = eventById.get(rows[0].event_id);
     const uni = e?.universities;
     if (!e || !uni) return skip(rows, "Event no longer exists");
-    if (e.report_done) return skip(rows, e.report_submit_required ? "Report already submitted" : "Report already complete");
+    const sentBack = rows[0].stage === "sent_back";
+    if (sentBack) {
+      if (e.report_status !== "sent_back") return skip(rows, "Report already resubmitted or approved");
+      if ((rows[0].review_round ?? 0) !== (e.report_send_backs ?? 0)) return skip(rows, "Replaced by a later send-back");
+    } else if (e.report_done) {
+      return skip(rows, e.report_submit_required ? "Report already submitted" : "Report already complete");
+    }
     if (!enabled.has(uni.id)) return skip(rows, `Teams reminders are off for ${uni.name}`);
     if (broken.has(uni.id)) return fail(rows, broken.get(uni.id)!);
     const url = await urlFor(uni.id);
@@ -386,6 +402,7 @@ async function sendReportReminders(
         ...reportCardFields(e),
         tagged: tagged.map((n) => ({ name: person(n).name, email: person(n).email! })),
         notTagged: untagged.map((n) => person(n).name),
+        remarks: sentBack ? rows[0].message ?? null : undefined,
       }),
     );
     const message = scrub(res.message, 300);
@@ -532,7 +549,7 @@ export function supabaseTeamsStore(supabase: DB): TeamsStore {
       return must(
         await supabase
           .from("events")
-          .select(`id, title, event_date, event_end_date, event_date_text, report_filled, report_submit_required, report_fields_filled, report_done, ${REPORT_FIELD_COLS}, universities(id, name, code)`)
+          .select(`id, title, event_date, event_end_date, event_date_text, report_filled, report_submit_required, report_fields_filled, report_done, report_status, report_send_backs, ${REPORT_FIELD_COLS}, universities(id, name, code)`)
           .in("id", ids),
         "read events",
       ) as unknown as EventRow[];

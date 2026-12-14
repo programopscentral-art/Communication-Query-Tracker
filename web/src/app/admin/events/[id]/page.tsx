@@ -6,9 +6,9 @@ import { Reveal } from "@/components/ui/Reveal";
 import { ViewInSheet } from "@/components/ViewInSheet";
 import { ReportBadge, ReportMeter, DetailsCard, EventWhen } from "@/components/events/EventBits";
 import { getActiveBatches } from "@/lib/activeBatches";
-import { EventDetailsForm, EventReportForm, DeleteEventButton, SendReportNowButton } from "@/components/events/EventForms";
+import { EventDetailsForm, EventReportForm, DeleteEventButton, SendReportNowButton, ReviewReportPanel } from "@/components/events/EventForms";
 import { loadEventOptions } from "@/lib/eventOptions";
-import { periodLabel, DESCRIPTION_FIELD } from "@/lib/events";
+import { periodLabel, DESCRIPTION_FIELD, usesSubmit } from "@/lib/events";
 import { fmtIST } from "@/lib/format";
 
 export default async function AdminEvent({
@@ -27,7 +27,7 @@ export default async function AdminEvent({
   if (!ev) notFound();
   const uni = ev.universities as { name: string; code: string } | null;
 
-  const people = [ev.updated_by, ev.report_updated_by, ev.created_by, ev.report_submitted_by].filter(Boolean) as string[];
+  const people = [ev.updated_by, ev.report_updated_by, ev.created_by, ev.report_submitted_by, ev.report_reviewed_by].filter(Boolean) as string[];
   const [{ data: unis }, options, { data: batches }, { data: users }, { data: settings }] = await Promise.all([
     supabase.from("universities").select("id, name, hidden").order("name"), // hidden ones filtered below (0054)
     canEdit ? loadEventOptions(supabase) : Promise.resolve({} as Record<string, string[]>),
@@ -58,6 +58,12 @@ export default async function AdminEvent({
               <ReportMeter ev={ev} />
               {ev.report_submitted_at && (
                 <span className="font-ui text-xs text-muted">Submitted {fmtIST(ev.report_submitted_at)} by {name(ev.report_submitted_by)}</span>
+              )}
+              {ev.report_reviewed_at && (
+                <span className="font-ui text-xs text-muted">
+                  · {ev.report_status === "approved" ? "Approved" : "Last sent back"} {fmtIST(ev.report_reviewed_at)} by {name(ev.report_reviewed_by)}
+                  {ev.report_send_backs > 0 && ` · sent back ${ev.report_send_backs}×`}
+                </span>
               )}
               {ev.sheet_missing_since && <span className="rounded-full bg-red-100 px-2 py-0.5 font-ui text-xs text-danger">No longer in the sheet</span>}
             </div>
@@ -116,7 +122,24 @@ export default async function AdminEvent({
         <h2 className="mb-3 font-ui text-sm font-semibold text-ink">
           Event report <span className="font-normal text-muted">· filled by {uni?.name ?? "the university"}&apos;s staff</span>
         </h2>
-        <EventReportForm event={ev} mode={canEdit ? "admin" : "view"} />
+        {/* Approve / Send back (0072): any full admin; read-only admins see the status only. */}
+        {canEdit && usesSubmit(ev) && ev.report_status === "submitted" && (
+          <div className="card mb-4 border-blue-200 p-6">
+            <h3 className="font-ui text-sm font-semibold text-ink">Awaiting your approval</h3>
+            <p className="mt-1 mb-4 font-ui text-xs text-muted">
+              Check the report below. <b className="text-ink">Approve</b> locks it. <b className="text-ink">Send back</b> unlocks it for{" "}
+              {uni?.name ?? "the university"}&apos;s staff with your remarks (shown on their event page and board, and sent to them as a Teams
+              card when Teams is on for {uni?.name ?? "the university"}); they fix it and resubmit. Both are recorded in History.
+            </p>
+            <ReviewReportPanel eventId={ev.id} university={uni?.name ?? "the university"} />
+          </div>
+        )}
+        <EventReportForm
+          event={ev}
+          mode={canEdit ? "admin" : "view"}
+          submittedBy={ev.report_submitted_by ? name(ev.report_submitted_by) : null}
+          review={ev.report_reviewed_at ? { by: name(ev.report_reviewed_by), at: fmtIST(ev.report_reviewed_at), remarks: ev.report_review_remarks } : undefined}
+        />
         {uni && (
           <p className="mt-2 font-ui text-xs text-muted">
             Staff see this on their board: <Link href={`/u/${uni.code}/events/${ev.id}`} className="text-accent hover:underline">/u/{uni.code}/events</Link>

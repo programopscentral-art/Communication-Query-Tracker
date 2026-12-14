@@ -62,12 +62,22 @@ export default async function UniversityBoard({
   if (view === "overdue") q = q.in("execution_status", ["pending", "in_progress"]);
 
   // schedule + tasks in parallel — one round-trip, not two
-  const [{ data: stepRows }, { data }, overdueRows, activeBatches] = await Promise.all([
+  const [{ data: stepRows }, { data }, overdueRows, activeBatches, { data: sentBackRows }] = await Promise.all([
     supabase.from("reminder_steps").select(STEP_COLUMNS).order("position"),
     q.limit(500),
     loadOverdue(supabase, uni.id),
     getActiveBatches(),
+    // 0072: reports the Student Engagement team sent back — staff fix and resubmit them.
+    supabase
+      .from("events")
+      .select("id, title, report_review_remarks, report_reviewed_at")
+      .eq("university_id", uni.id)
+      .eq("report_submit_required", true)
+      .eq("report_status", "sent_back")
+      .order("report_reviewed_at", { ascending: false })
+      .limit(20),
   ]);
+  const sentBack = (sentBackRows ?? []) as { id: string; title: string; report_review_remarks: string | null; report_reviewed_at: string | null }[];
   const steps = (stepRows ?? []) as ReminderStep[];
   const tasks = (data ?? []) as Task[];
   const overdueReports = overdueRows.reduce((n, r) => n + r.overdue, 0);
@@ -91,6 +101,30 @@ export default async function UniversityBoard({
             </span>
             <span className="font-ui text-sm font-semibold text-red-900">Open event reports →</span>
           </Link>
+        </Reveal>
+      )}
+
+      {sentBack.length > 0 && (
+        <Reveal delay={0.04} className="mt-6">
+          <div className="card border-red-200 bg-red-50 px-5 py-4 font-ui text-sm text-red-900">
+            <p>
+              ↩️ <b>{sentBack.length} event report{sentBack.length === 1 ? " was" : "s were"} sent back</b>
+              {canEdit ? " — fix and resubmit." : "."}
+            </p>
+            <ul className="mt-2 space-y-2">
+              {sentBack.map((e) => (
+                <li key={e.id}>
+                  <Link href={`/u/${code}/events/${e.id}`} className="font-semibold underline-offset-2 hover:underline">
+                    {e.title} →
+                  </Link>
+                  {e.report_reviewed_at && <span className="text-xs text-red-800"> · {fmtIST(e.report_reviewed_at)}</span>}
+                  {e.report_review_remarks && (
+                    <p className="mt-0.5 line-clamp-3 whitespace-pre-line break-words text-ink">{e.report_review_remarks}</p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
         </Reveal>
       )}
 

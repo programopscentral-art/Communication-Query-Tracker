@@ -11,7 +11,7 @@ import { ReportBadge, ReportMeter, EventWhen, Completion } from "@/components/ev
 import { EventSyncButton, CampusMapRow, BulkZohoBar, ReminderSettingsForm, RunNudgesButtons } from "@/components/events/EventForms";
 import {
   loadMonthStats, sumStats, monthOptions, listEvents, loadOverdue, loadOverdueCutoff, isOverdue,
-  STATUS_OPTIONS, ZOHO_OPTIONS,
+  STATUS_OPTIONS, ADMIN_STATUS_OPTIONS, ZOHO_OPTIONS,
 } from "@/lib/eventQueries";
 import { loadNudgeSettings } from "@/lib/eventNudges";
 import { periodLabel } from "@/lib/events";
@@ -20,7 +20,8 @@ import { fmtIST } from "@/lib/format";
 type SP = { month?: string; uni?: string; status?: string; q?: string; zoho?: string; created?: string; deleted?: string; missing?: string };
 
 export default async function AdminEvents({ searchParams }: { searchParams: Promise<SP> }) {
-  const canEdit = isFullAdmin(await requireAdmin());
+  const me = await requireAdmin();
+  const canEdit = isFullAdmin(me);
   const sp = await searchParams;
   const supabase = await createClient();
 
@@ -51,7 +52,7 @@ export default async function AdminEvents({ searchParams }: { searchParams: Prom
   const missingOnly = sp.missing === "1";
 
   const [events, quality, { data: nudges }] = await Promise.all([
-    listEvents(supabase, { month, universityId: uni?.id, status: sp.status, q: sp.q, zoho: sp.zoho, missingOnly, overdueCutoff: cutoff }),
+    listEvents(supabase, { month, universityId: uni?.id, status: sp.status, q: sp.q, zoho: sp.zoho, missingOnly, overdueCutoff: cutoff, me: me.id }),
     loadQuality(supabase),
     supabase
       .from("event_nudges")
@@ -141,7 +142,7 @@ export default async function AdminEvents({ searchParams }: { searchParams: Prom
       <Reveal delay={0.05} className="mt-6 flex flex-wrap items-center gap-3">
         <ParamSelect param="month" label="Month" options={months} current={month} />
         <UniSelect options={unis ?? []} current={sp.uni ?? ""} />
-        <ParamSelect param="status" label="Report status" options={STATUS_OPTIONS} current={sp.status ?? ""} />
+        <ParamSelect param="status" label="Report status" options={canEdit ? ADMIN_STATUS_OPTIONS : STATUS_OPTIONS} current={sp.status ?? ""} />
         <ParamSelect param="zoho" label="Zoho status" options={ZOHO_OPTIONS} current={sp.zoho ?? ""} />
         <form className="flex items-center gap-2" action="/admin/events" method="get">
           {month && <input type="hidden" name="month" value={month} />}
@@ -166,7 +167,7 @@ export default async function AdminEvents({ searchParams }: { searchParams: Prom
       {/* stats */}
       <RevealGroup className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <StatCard label={`Events · ${scopeLabel}`} value={t.total} tone="ink" />
-        <StatCard label="Reports complete" value={t.complete} tone="green" hint="new events: submitted" />
+        <StatCard label="Reports complete" value={t.complete} tone="green" hint="new events: submitted (any approval state)" />
         <StatCard label="In progress" value={t.partial} tone="blue" />
         <StatCard label="Pending" value={t.pending} tone="amber" />
         <StatCard label="Overdue" value={overdueTotal} tone="red" hint={`past ${nudgeSettings.after} days, incomplete`} />
@@ -352,8 +353,8 @@ export default async function AdminEvents({ searchParams }: { searchParams: Prom
                     <Link href={`/admin/events/${n.event_id}`} className="text-ink hover:text-accent">{n.events?.title ?? "event"}</Link>
                   </span>
                   <span className="flex items-center gap-2 text-muted">
-                    <span className={`rounded-full px-2 py-0.5 ${n.stage === "overdue" ? "bg-red-100 text-danger" : "bg-amber-100 text-amber-800"}`}>
-                      {n.stage === "overdue" ? "Escalation" : "Reminder"}
+                    <span className={`rounded-full px-2 py-0.5 ${n.stage === "due" ? "bg-amber-100 text-amber-800" : "bg-red-100 text-danger"}`}>
+                      {n.stage === "overdue" ? "Escalation" : n.stage === "sent_back" ? "Sent back" : "Reminder"}
                     </span>
                     <span>{n.status}</span>
                     <span>{fmtIST(n.created_at)}</span>

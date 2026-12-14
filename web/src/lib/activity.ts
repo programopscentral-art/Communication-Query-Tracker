@@ -24,7 +24,11 @@ export type Changes = {
   // 0065 (PB-05): a channel ticked / unticked on a multi-channel post
   channel_tick?: { channel?: string; done?: boolean; done_count?: number; total?: number };
   // 0068 (PB-09): an event report submitted by university staff (who / when = the entry's actor / time)
-  event_report?: { change?: string; title?: string; university?: string; university_id?: string; filled?: number; total?: number };
+  // 0072: approved / sent_back (remarks, round, card) / resubmitted; admin_edited_approved (fields) written by the app
+  event_report?: {
+    change?: string; title?: string; university?: string; university_id?: string; filled?: number; total?: number;
+    remarks?: string; round?: number; card?: string; recipients?: number; fields?: string[];
+  };
   // 0069: Admin → Lists → University groups (one entry per create / edit / delete)
   university_group?: {
     change?: string; name?: string; from?: string | null; to?: string | null; count?: number;
@@ -156,7 +160,18 @@ export function describeChange(changes: Changes | null): string[] {
     const r = changes.event_report;
     const t = (r.title ?? "").replace(/\s+/g, " ").trim();
     const title = t ? ` “${t.length > 50 ? `${t.slice(0, 49)}…` : t}”` : "";
-    return [`📝 Report submitted${title}${r.university ? ` — ${r.university}` : ""}${r.total ? ` (${r.filled ?? 0} of ${r.total} fields)` : ""}`];
+    const where = r.university ? ` — ${r.university}` : "";
+    const fields = r.total ? ` (${r.filled ?? 0} of ${r.total} fields)` : "";
+    const rem = (r.remarks ?? "").replace(/\s+/g, " ").trim();
+    const remarks = rem ? `: “${rem.length > 140 ? `${rem.slice(0, 139)}…` : rem}”` : "";
+    if (r.change === "approved") return [`✅ Report approved${title}${where}${remarks}`];
+    if (r.change === "sent_back") {
+      const card = r.card === "queued" ? ` · Teams card to ${r.recipients ?? 0}` : r.card === "teams_off" ? " · no Teams card (Teams off)" : r.card === "no_recipients" ? " · no Teams card (nobody to tag)" : "";
+      return [`↩️ Report sent back${title}${where}${(r.round ?? 0) > 1 ? ` (time ${r.round})` : ""}${remarks}${card}`];
+    }
+    if (r.change === "resubmitted") return [`🔁 Report resubmitted${title}${where}${fields}`];
+    if (r.change === "admin_edited_approved") return [`✏️ Approved report edited by an admin${title}${where}${r.fields?.length ? ` (${r.fields.join(", ")})` : ""}`];
+    return [`📝 Report submitted${title}${where}${fields}`];
   }
   if (changes.university_group) {
     const g = changes.university_group;

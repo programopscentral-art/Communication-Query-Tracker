@@ -29,6 +29,13 @@ export default async function UniversityEvent({ params }: { params: Promise<{ co
     const { data: who } = await supabase.from("app_users").select("full_name, email").eq("id", ev.report_submitted_by).maybeSingle();
     submittedBy = (who?.full_name as string | null) ?? (who?.email as string | null) ?? null;
   }
+  // 0072: the last Approve / Send back. The approver is a Student Engagement admin; if their name isn't readable
+  // here, say "the Student Engagement team".
+  let reviewedBy: string | null = null;
+  if (ev.report_reviewed_by) {
+    const { data: who } = await supabase.from("app_users").select("full_name, email").eq("id", ev.report_reviewed_by).maybeSingle();
+    reviewedBy = (who?.full_name as string | null) ?? (who?.email as string | null) ?? "the Student Engagement team";
+  }
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
@@ -67,7 +74,8 @@ export default async function UniversityEvent({ params }: { params: Promise<{ co
           {submitFlow ? (
             <>
               Fill all {SUBMIT_REPORT_TOTAL} fields after the event, then submit. Write <b className="text-ink">NA</b> for anything
-              that doesn&apos;t apply. Once submitted, the report is locked — only the Student Engagement team can change it.
+              that doesn&apos;t apply. Once submitted, the report goes to the Student Engagement team for approval and is locked. If
+              they send it back, their remarks show here — fix the report and press Resubmit.
             </>
           ) : (
             <>
@@ -89,6 +97,7 @@ export default async function UniversityEvent({ params }: { params: Promise<{ co
           event={ev}
           mode={!canEdit ? "view" : isFullAdmin(access) ? "admin" : submitFlow ? "staff" : "legacy"}
           submittedBy={submittedBy}
+          review={ev.report_reviewed_at ? { by: reviewedBy, at: fmtIST(ev.report_reviewed_at), remarks: ev.report_review_remarks } : undefined}
         />
       </Reveal>
     </div>

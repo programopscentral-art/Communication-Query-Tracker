@@ -35,7 +35,7 @@ type Card = {
   universities: { name: string } | null; tasks: { channel: string | null; content_type: string | null } | null;
   event_stage: string | null; events: { title: string | null } | null;
 };
-const EVENT_STAGE_LABEL: Record<string, string> = { due: "report reminder", overdue: "report escalation", manual: "report reminder · Send now" };
+const EVENT_STAGE_LABEL: Record<string, string> = { due: "report reminder", overdue: "report escalation", manual: "report reminder · Send now", sent_back: "report sent back" };
 
 export default async function TeamsPage() {
   const full = isFullAdmin(await requireAdmin());

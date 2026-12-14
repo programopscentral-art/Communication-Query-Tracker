@@ -32,8 +32,8 @@ export type EventListRow = {
   report_filled: number; // the 6 key fields (older events)
   report_submit_required: boolean; // PB-09 (0068): set by the database for new events
   report_fields_filled: number; // 0–11 (new events)
-  report_status: string; // "not_submitted" | "submitted" (new events)
-  report_done: boolean; // older: 6 key fields filled; new: submitted
+  report_status: string; // "not_submitted" | "submitted" (awaiting approval) | "sent_back" | "approved" (new events)
+  report_done: boolean; // older: 6 key fields filled; new: submitted (incl. awaiting / sent back / approved)
   sheet_missing_since: string | null;
   origin: string;
   university_id: string | null;
@@ -50,6 +50,8 @@ export type EventFilters = {
   missingOnly?: boolean;
   /** events whose last day is on/before this date count as overdue (if report incomplete) */
   overdueCutoff?: string;
+  /** the signed-in admin's id, for "Awaiting my approval" (events they created) */
+  me?: string;
 };
 
 export async function loadMonthStats(supabase: DB, universityId?: string): Promise<MonthStat[]> {
@@ -111,9 +113,17 @@ export const STATUS_OPTIONS = [
   { value: "partial", label: "Report in progress" },
   { value: "complete", label: "Report complete" },
   { value: "open", label: "Not complete (pending + in progress)" },
-  // PB-09 (0068): new events only
+  // PB-09 (0068) + approval (0072): new events only
   { value: "not_submitted", label: "Not submitted (new events)" },
-  { value: "submitted", label: "Submitted (new events)" },
+  { value: "submitted", label: "Awaiting approval (new events)" },
+  { value: "sent_back", label: "Sent back (new events)" },
+  { value: "approved", label: "Approved (new events)" },
+];
+/** Admin Events adds "Awaiting my approval" (reports of events I created, waiting for a decision). */
+export const ADMIN_STATUS_OPTIONS = [
+  ...STATUS_OPTIONS.slice(0, 7),
+  { value: "mine_awaiting", label: "Awaiting my approval (events I created)" },
+  ...STATUS_OPTIONS.slice(7),
 ];
 
 export const ZOHO_OPTIONS = [
@@ -136,8 +146,14 @@ export function applyEventFilters<Q extends { eq: any; gt: any; lt: any; gte: an
   if (f.status === "partial") q = q.eq("report_submit_required", false).gt("report_filled", 0).lt("report_filled", REPORT_TOTAL);
   if (f.status === "complete") q = q.eq("report_done", true);
   if (f.status === "open") q = q.eq("report_done", false);
-  if (f.status === "submitted") q = q.eq("report_submit_required", true).eq("report_status", "submitted");
-  if (f.status === "not_submitted") q = q.eq("report_submit_required", true).eq("report_status", "not_submitted");
+  for (const st of ["not_submitted", "submitted", "sent_back", "approved"]) {
+    if (f.status === st) q = q.eq("report_submit_required", true).eq("report_status", st);
+  }
+  if (f.status === "mine_awaiting") {
+    q = q.eq("report_submit_required", true).eq("report_status", "submitted");
+    // No signed-in id (shouldn't happen on admin pages) → match nothing rather than everyone's.
+    q = q.eq("created_by", f.me ?? "00000000-0000-0000-0000-000000000000");
+  }
   if (f.status === "overdue" && f.overdueCutoff) {
     q = q.eq("report_done", false).lte("event_last_day", f.overdueCutoff).is("sheet_missing_since", null);
   }

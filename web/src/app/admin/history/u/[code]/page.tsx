@@ -46,7 +46,7 @@ export default async function UniversityHistory({ params }: { params: Promise<{ 
       .contains("changes", { post_group: { university_ids: [uni.university_id] } })
       .order("created_at", { ascending: false })
       .limit(30),
-    // 0068 (PB-09): "Report submitted" entries for this university's events.
+    // 0068 / 0072: report submitted / resubmitted / approved / sent back / admin edit of an approved report.
     supabase
       .from("v_recent_activity")
       .select("*")

@@ -223,7 +223,7 @@ export function buildTestCard(d: { university: string; sentBy: string; tag: Card
 }
 
 // ── Event-report reminders (0049) ────────────────────────────────────────────
-export type EventStage = "due" | "overdue" | "manual";
+export type EventStage = "due" | "overdue" | "manual" | "sent_back";
 
 export function eventUrl(universityCode: string, eventId: string): string {
   return `${APP_URL}/u/${encodeURIComponent(universityCode)}/events/${encodeURIComponent(eventId)}`;
@@ -249,6 +249,8 @@ export type EventCardInput = {
   missing?: string[];
   tagged: CardPerson[];
   notTagged: string[];
+  /** 0072, stage "sent_back": the approver's remarks. */
+  remarks?: string | null;
 };
 
 /** The card's report part for an event row: older events → 6 key fields (as before); new events → 11 + missing. */
@@ -263,6 +265,7 @@ export function buildEventReportCard(d: EventCardInput) {
   const m = mentions(d.tagged);
   const title = plainText(d.title ?? "") || "Event";
   const missing = d.missing ?? [];
+  if (d.stage === "sent_back") return buildSentBackCard(d, m, title);
   const heading = d.submitFlow
     ? d.stage === "overdue" ? "⚠️ Overdue: event report not submitted" : d.stage === "manual" ? "📝 Event report reminder" : "📝 Event report not submitted"
     : d.stage === "overdue" ? "⚠️ Overdue: event report still pending" : d.stage === "manual" ? "📝 Event report reminder" : "📝 Event report pending";
@@ -291,6 +294,38 @@ export function buildEventReportCard(d: EventCardInput) {
     body.push({ type: "TextBlock", text: `Missing: ${missing.map((x) => plainText(x)).join(", ")}`, wrap: true, spacing: "Small" });
   }
   if (d.stage === "manual") body.push({ type: "TextBlock", text: "Sent manually from PingBoard (Send now).", isSubtle: true, size: "Small", wrap: true });
+  if (d.notTagged.length) {
+    body.push({
+      type: "TextBlock",
+      text: `Not tagged (no valid @${ALLOWED_DOMAIN} email on the Staff page): ${d.notTagged.map(cleanName).join(", ")}`,
+      isSubtle: true,
+      size: "Small",
+      wrap: true,
+    });
+  }
+  return message(body, [{ type: "Action.OpenUrl", title: "Open report", url: eventUrl(d.universityCode, d.eventId) }], m.entities);
+}
+
+/** 0072: a submitted report the Student Engagement team sent back — the remarks, and "fix and resubmit". */
+function buildSentBackCard(d: EventCardInput, m: ReturnType<typeof mentions>, title: string) {
+  const ask = "the Student Engagement team sent this event's report back. Please fix it as the remarks say and press Resubmit in PingBoard.";
+  const remarks = plainText(d.remarks ?? "");
+  const body: unknown[] = [
+    { type: "TextBlock", text: "↩️ Event report sent back — please fix and resubmit", weight: "Bolder", size: "Medium", wrap: true },
+    { type: "TextBlock", text: `${title} · ${d.when || "date not set"} · ${d.university}`, isSubtle: true, spacing: "None", wrap: true },
+    m.entities.length
+      ? { type: "TextBlock", text: `${m.text} ${ask}`, wrap: true }
+      : { type: "TextBlock", text: "No one could be tagged for this event — please check the staff emails on the Staff page.", color: "Attention", wrap: true },
+    {
+      type: "FactSet",
+      facts: [
+        { title: "University", value: d.university },
+        { title: "Event", value: title },
+        { title: "Date", value: d.when || "—" },
+      ],
+    },
+  ];
+  if (remarks) body.push({ type: "TextBlock", text: `Remarks: ${remarks}`, wrap: true, spacing: "Small" });
   if (d.notTagged.length) {
     body.push({
       type: "TextBlock",

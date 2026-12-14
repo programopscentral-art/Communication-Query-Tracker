@@ -57,7 +57,20 @@ const COLUMNS: { header: string; width: number; get: (r: Row, appUrl: string, na
   { header: `All report fields filled (of ${SUBMIT_REPORT_TOTAL})`, width: 12, get: (r) => (r.report_submit_required ? String(r.report_fields_filled ?? 0) : "") },
   { header: "Submitted at", width: 20, get: (r) => (r.report_submitted_at ? fmtIST(r.report_submitted_at as string) : "") },
   { header: "Submitted by", width: 20, get: (r, _a, names) => (r.report_submitted_by ? names.get(r.report_submitted_by as string) ?? "" : "") },
+  // 0072 (approval) — appended; empty for older events and for reports not submitted yet
+  { header: "Approval status", width: 18, get: (r) => approvalCell(r) },
+  { header: "Reviewed at", width: 20, get: (r) => (r.report_reviewed_at ? fmtIST(r.report_reviewed_at as string) : "") },
+  { header: "Reviewed by", width: 20, get: (r, _a, names) => (r.report_reviewed_by ? names.get(r.report_reviewed_by as string) ?? "" : "") },
+  { header: "Review remarks", width: 40, get: (r) => str(r.report_review_remarks) },
+  { header: "Times sent back", width: 10, get: (r) => (r.report_submit_required ? String(r.report_send_backs ?? 0) : "") },
 ];
+
+/** Awaiting approval / Sent back / Approved (new events only; "" otherwise). */
+function approvalCell(r: Row): string {
+  if (!r.report_submit_required) return "";
+  const st = reportStatus(r as ReportRow);
+  return st === "submitted" || st === "sent_back" || st === "approved" ? REPORT_STATUS_LABEL[st] : "";
+}
 
 /** "All" · "2025, 2026" · "" (same words a sheet cell would use). */
 function batchCell(b: string[] | null | undefined): string {
@@ -76,7 +89,7 @@ function csvSafe(v: string): string {
 const csvCell = (v: string) => `"${csvSafe(v).replace(/"/g, '""')}"`;
 
 export async function GET(req: Request) {
-  await requireAdmin(); // full or read-only admin — exporting only reads
+  const me = await requireAdmin(); // full or read-only admin — exporting only reads
   const url = new URL(req.url);
   const sp = url.searchParams;
   const format = sp.get("format") === "csv" ? "csv" : "xlsx";
@@ -94,6 +107,7 @@ export async function GET(req: Request) {
     zoho: sp.get("zoho") || undefined,
     missingOnly: sp.get("missing") === "1",
     overdueCutoff: sp.get("status") === "overdue" ? await loadOverdueCutoff(supabase) : undefined,
+    me: me.id, // "Awaiting my approval"
   };
 
   // page through everything (no 1000-row cap)
@@ -115,8 +129,8 @@ export async function GET(req: Request) {
   }
 
   const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? url.origin).replace(/\/$/, "");
-  // Who submitted each report (names of the people, read once).
-  const submitters = [...new Set(rows.map((r) => r.report_submitted_by as string | null).filter((x): x is string => !!x))];
+  // Who submitted / reviewed each report (names of the people, read once).
+  const submitters = [...new Set(rows.flatMap((r) => [r.report_submitted_by, r.report_reviewed_by] as (string | null)[]).filter((x): x is string => !!x))];
   const names = new Map<string, string>();
   for (let i = 0; i < submitters.length; i += 200) {
     const { data } = await supabase.from("app_users").select("id, full_name, email").in("id", submitters.slice(i, i + 200));

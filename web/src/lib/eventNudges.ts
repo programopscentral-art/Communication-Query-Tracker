@@ -177,7 +177,8 @@ export async function runEventNudges(
     for (let i = 0; i < rows.length; i += 500) {
       const { data, error } = await supabase
         .from("event_nudges")
-        .upsert(rows.slice(i, i + 500), { onConflict: "event_id,stage,boa_id", ignoreDuplicates: true })
+        // 0072: the unique key includes review_round (sent-back cards, one per round); these rows get round 0.
+        .upsert(rows.slice(i, i + 500), { onConflict: "event_id,stage,boa_id,review_round", ignoreDuplicates: true })
         .select("id");
       if (error) throw new Error(`Couldn't queue reminders: ${error.message}`);
       queued += data?.length ?? 0;

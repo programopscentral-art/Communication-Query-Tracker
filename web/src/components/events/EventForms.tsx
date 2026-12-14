@@ -12,10 +12,11 @@ import {
   runNudgesNow,
   sendEventReportNow,
   bulkSetZoho,
+  reviewEventReport,
   type EventFormState,
   type EventSyncState,
 } from "@/app/events-actions";
-import { DETAIL_FIELDS, TRACKING_FIELDS, STAFF_REPORT_FIELDS, DESCRIPTION_FIELD, isFilled, type FieldDef } from "@/lib/events";
+import { DETAIL_FIELDS, TRACKING_FIELDS, STAFF_REPORT_FIELDS, DESCRIPTION_FIELD, REVIEW_REMARKS_MAX, isFilled, type FieldDef } from "@/lib/events";
 import { isLinkOrNA, LINK_MESSAGE } from "@/lib/links";
 import { UniversityMultiSelect } from "@/components/UniversityMultiSelect";
 import type { PickGroup } from "@/lib/groupPick";
@@ -191,28 +192,37 @@ export function EventDetailsForm({
 
 const FILL_TO_SUBMIT = "Fill this to submit";
 
+/** The last Approve / Send back (0072), ready to show: who, when (already formatted), remarks. */
+export type ReviewInfo = { by?: string | null; at?: string | null; remarks?: string | null };
+
 /** The event report.
  *  • staff — NEW events only (PB-09, 0068: events.report_submit_required): every field is mandatory ("NA" / "N/A"
  *    counts) and there are no drafts — the only button is Submit. Missing fields are highlighted ("Fill this to
- *    submit") and listed at the top. After submit it's locked.
+ *    submit") and listed at the top. After submit it's locked while it awaits approval (0072); approved = locked for
+ *    good; sent back = open again with the approver's remarks, and the button is Resubmit.
  *  • legacy — staff on OLDER events: exactly as before (Save anytime, 6 key fields make it complete).
- *  • admin (full admins): Save anytime, no mandatory rule, also after submit.
+ *  • admin (full admins): Save anytime, no mandatory rule, in any approval state.
  *  • view: read-only. */
 export function EventReportForm({
   event,
   mode,
   submittedBy,
+  review,
 }: {
   event: Vals & { id: string };
   mode: "staff" | "legacy" | "admin" | "view";
   submittedBy?: string | null;
+  review?: ReviewInfo;
 }) {
   const [state, action, pending] = useActionState<EventFormState, FormData>(saveEventReport, {});
   const [problems, setProblems] = useState<Record<string, string>>({});
-  const submitted = event.report_status === "submitted";
-  const staffLocked = mode === "staff" && submitted;
-  const editable = mode === "admin" || mode === "legacy" || (mode === "staff" && !submitted);
   const submitFlow = (event as Record<string, unknown>).report_submit_required === true;
+  const status = submitFlow ? String(event.report_status ?? "not_submitted") : "";
+  const awaiting = status === "submitted";
+  const approved = status === "approved";
+  const sentBack = status === "sent_back";
+  const staffLocked = mode === "staff" && (awaiting || approved);
+  const editable = mode === "admin" || mode === "legacy" || (mode === "staff" && !staffLocked);
 
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -230,7 +240,10 @@ export function EventReportForm({
         first?.focus();
         return;
       }
-      if (!window.confirm("Submit this report? After submitting, only the Student Engagement team can change it.")) return;
+      const q = sentBack
+        ? "Resubmit this report? It goes back to the Student Engagement team for approval and is locked until they decide."
+        : "Submit this report? It goes to the Student Engagement team for approval; after submitting, only they can change it.";
+      if (!window.confirm(q)) return;
     }
     startTransition(() => action(fd));
   };
@@ -248,12 +261,29 @@ export function EventReportForm({
   return (
     <form onSubmit={onSubmit} onChange={onChange} noValidate={mode === "staff"} className="card space-y-5 p-6 sm:p-8">
       <input type="hidden" name="id" value={event.id} />
-      {submitted && (
-        <p className="rounded-xl border border-green-200 bg-green-50 px-4 py-2.5 font-ui text-sm text-success">
-          ✓ Report submitted{submittedBy ? ` by ${submittedBy}` : ""}.
-          {staffLocked && " It's locked — contact the Student Engagement team to change it."}
+      {awaiting && (
+        <p className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 font-ui text-sm text-blue-900">
+          ⏳ Report submitted{submittedBy ? ` by ${submittedBy}` : ""} — awaiting approval.
+          {staffLocked && " It's locked while the Student Engagement team reviews it."}
           {mode === "admin" && " You can still edit it as an admin."}
         </p>
+      )}
+      {approved && (
+        <p className="rounded-xl border border-green-200 bg-green-50 px-4 py-2.5 font-ui text-sm text-success">
+          ✓ Report approved{review?.by ? ` by ${review.by}` : ""}{review?.at ? ` on ${review.at}` : ""}.
+          {staffLocked && " It's locked — contact the Student Engagement team to change it."}
+          {mode === "admin" && " You can still edit it as an admin (recorded in History)."}
+          {review?.remarks && <span className="mt-1 block whitespace-pre-line break-words text-ink">Remarks: {review.remarks}</span>}
+        </p>
+      )}
+      {sentBack && (
+        <div role={mode === "staff" ? "alert" : undefined} className="rounded-xl border border-danger/40 bg-red-50 px-4 py-3 font-ui text-sm text-danger">
+          <p className="font-semibold">
+            ↩️ Sent back{review?.by ? ` by ${review.by}` : ""}{review?.at ? ` on ${review.at}` : ""}
+            {mode === "staff" ? " — fix the report and press Resubmit." : " — waiting for the staff to fix and resubmit."}
+          </p>
+          {review?.remarks && <p className="mt-1 whitespace-pre-line break-words text-ink">{review.remarks}</p>}
+        </div>
       )}
       {missingLabels.length > 0 && (
         <div role="alert" className="rounded-xl border border-danger/40 bg-red-50 px-4 py-2.5 font-ui text-sm text-danger">
@@ -280,7 +310,9 @@ export function EventReportForm({
             disabled={pending}
             className="rounded-full bg-accent px-6 py-2.5 font-ui text-sm font-semibold text-white shadow-[var(--shadow-glow)] transition-all hover:-translate-y-0.5 disabled:opacity-60"
           >
-            {pending ? (mode === "staff" ? "Submitting…" : "Saving…") : mode === "staff" ? "Submit report" : "Save report"}
+            {pending
+              ? mode === "staff" ? (sentBack ? "Resubmitting…" : "Submitting…") : "Saving…"
+              : mode === "staff" ? (sentBack ? "Resubmit report" : "Submit report") : "Save report"}
           </button>
           <span className="font-ui text-xs text-muted">
             {mode === "staff" ? (
@@ -293,6 +325,67 @@ export function EventReportForm({
           </span>
         </div>
       )}
+    </form>
+  );
+}
+
+/** Approve / Send back a report that is awaiting approval (full admins; 0072). Remarks are required to send back
+ *  and optional to approve; the database re-checks everything (review_event_report). */
+export function ReviewReportPanel({ eventId, university }: { eventId: string; university: string }) {
+  const [state, action, pending] = useActionState<EventFormState, FormData>(reviewEventReport, {});
+  const [remarksError, setRemarksError] = useState("");
+  const onSubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const submitter = (e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
+    const fd = new FormData(e.currentTarget, submitter);
+    const decision = String(fd.get("decision") ?? "");
+    const remarks = String(fd.get("remarks") ?? "").trim();
+    if (decision === "send_back" && !remarks) {
+      setRemarksError("Write remarks so the staff know what to fix.");
+      e.currentTarget.querySelector<HTMLTextAreaElement>("textarea")?.focus();
+      return;
+    }
+    setRemarksError("");
+    const q = decision === "approve"
+      ? "Approve this report? It stays locked for the university's staff."
+      : `Send this report back to ${university}? Their staff can edit and resubmit it, and a Teams card with your remarks goes to them.`;
+    if (!window.confirm(q)) return;
+    startTransition(() => action(fd));
+  };
+  return (
+    <form onSubmit={onSubmit} className="space-y-3">
+      <input type="hidden" name="event_id" value={eventId} />
+      <label className="block">
+        <span className="font-ui text-xs font-semibold text-ink">Remarks <span className="font-normal text-muted">(needed to send back; optional to approve)</span></span>
+        <textarea
+          name="remarks"
+          rows={3}
+          maxLength={REVIEW_REMARKS_MAX}
+          onChange={() => remarksError && setRemarksError("")}
+          className={`filter-input mt-1 w-full ${remarksError ? "ring-2 ring-danger/60" : ""}`}
+          placeholder="e.g. The photos link doesn't open — share it with view access. Participants should be the number who attended."
+        />
+        {remarksError && <span className="mt-1 block font-ui text-xs font-semibold text-danger">{remarksError}</span>}
+      </label>
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          name="decision"
+          value="approve"
+          disabled={pending}
+          className="rounded-full bg-success px-5 py-2 font-ui text-sm font-semibold text-white transition-all hover:-translate-y-0.5 disabled:opacity-60"
+        >
+          {pending ? "Saving…" : "✓ Approve"}
+        </button>
+        <button
+          name="decision"
+          value="send_back"
+          disabled={pending}
+          className="rounded-full border border-danger/50 bg-white px-5 py-2 font-ui text-sm font-semibold text-danger transition-colors hover:bg-red-50 disabled:opacity-60"
+        >
+          ↩️ Send back
+        </button>
+      </div>
+      <Msg state={state} />
     </form>
   );
 }

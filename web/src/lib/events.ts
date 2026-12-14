@@ -71,11 +71,15 @@ export type ReportRow = {
 };
 export const usesSubmit = (r: ReportRow) => r.report_submit_required === true;
 
-/** Older events: pending / partial / complete by the 6 key fields (as before). New events: Not submitted / Submitted
- *  (PB-06 can add approval states later). */
-export type ReportStatus = "pending" | "partial" | "complete" | "not_submitted" | "submitted";
+/** Older events: pending / partial / complete by the 6 key fields (as before). New events (0068 / 0072): Not submitted →
+ *  Awaiting approval (submitted) → Approved, or Sent back (staff fix + resubmit). */
+export type ReportStatus = "pending" | "partial" | "complete" | "not_submitted" | "submitted" | "sent_back" | "approved";
+const SUBMIT_STATES = ["not_submitted", "submitted", "sent_back", "approved"] as const;
 export function reportStatus(r: ReportRow): ReportStatus {
-  if (usesSubmit(r)) return r.report_status === "submitted" ? "submitted" : "not_submitted";
+  if (usesSubmit(r)) {
+    const st = r.report_status as ReportStatus;
+    return (SUBMIT_STATES as readonly string[]).includes(st) ? st : "not_submitted";
+  }
   const n = r.report_filled ?? 0;
   return n <= 0 ? "pending" : n >= REPORT_TOTAL ? "complete" : "partial";
 }
@@ -90,15 +94,21 @@ export const REPORT_STATUS_LABEL: Record<ReportStatus, string> = {
   partial: "Report in progress",
   complete: "Report complete",
   not_submitted: "Not submitted",
-  submitted: "Submitted",
+  submitted: "Awaiting approval",
+  sent_back: "Sent back",
+  approved: "Approved",
 };
 export const REPORT_STATUS_STYLE: Record<ReportStatus, string> = {
   pending: "bg-amber-100 text-amber-800",
   partial: "bg-blue-100 text-blue-800",
   complete: "bg-green-100 text-green-800",
   not_submitted: "bg-amber-100 text-amber-800",
-  submitted: "bg-green-100 text-green-800",
+  submitted: "bg-blue-100 text-blue-800",
+  sent_back: "bg-red-100 text-red-800",
+  approved: "bg-green-100 text-green-800",
 };
+/** Approve / Send back remarks limit (0072; the database checks it too). */
+export const REVIEW_REMARKS_MAX = 1000;
 /** Columns to select for ReportBadge / ReportMeter. */
 export const REPORT_STATE_COLS = "report_submit_required, report_status, report_filled, report_fields_filled, report_done";
 
