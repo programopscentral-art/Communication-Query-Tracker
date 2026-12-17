@@ -305,7 +305,7 @@ export function EventReportForm({
       </fieldset>
       <Msg state={state} />
       {editable && (
-        <div className="flex flex-wrap items-center gap-3">
+        <div className={mode === "staff" ? "flex flex-col items-start gap-2" : "flex flex-wrap items-center gap-3"}>
           <button
             disabled={pending}
             className="rounded-full bg-accent px-6 py-2.5 font-ui text-sm font-semibold text-white shadow-[var(--shadow-glow)] transition-all hover:-translate-y-0.5 disabled:opacity-60"
@@ -316,7 +316,7 @@ export function EventReportForm({
           </button>
           <span className="font-ui text-xs text-muted">
             {mode === "staff" ? (
-              <>Every field is needed — write <b className="text-ink">NA</b> for anything that doesn&apos;t apply. Reports can&apos;t be saved half-way.</>
+              sentBack ? "Sends your updated report back to the SE team for approval." : "Sends your report to the SE team for approval."
             ) : mode === "admin" && submitFlow ? (
               <>Admin edit: fields can be left empty here.</>
             ) : (

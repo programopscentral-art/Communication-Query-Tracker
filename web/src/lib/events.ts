@@ -31,8 +31,8 @@ export const REPORT_FIELDS: FieldDef[] = [
   { key: "highlights", label: "What went well / highlights", kind: "textarea" },
   { key: "improvements", label: "Suggested improvements", kind: "textarea" },
   { key: "photos_link", label: "Event photos link", kind: "link" },
-  { key: "registration_form_link", label: "Registration form link", kind: "link" },
-  { key: "feedback_form_link", label: "Feedback form link", kind: "link" },
+  { key: "registration_form_link", label: "Registration response report", kind: "link" },
+  { key: "feedback_form_link", label: "Feedback response report", kind: "link" },
   { key: "recording_link", label: "Event recording (if online)", kind: "link" },
 ];
 

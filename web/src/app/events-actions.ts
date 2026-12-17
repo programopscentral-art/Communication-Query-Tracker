@@ -240,7 +240,7 @@ async function submitStaffReport(supabase: Awaited<ReturnType<typeof createClien
   revalidatePath(`/u/${code}`); // the board's "sent back" banner
   return ok(
     resubmit
-      ? "Report resubmitted ✓ It's back with the Student Engagement team for approval and locked until they decide."
+      ? "✓ Report resubmitted. The SE team will review it."
       : "Report submitted ✓ It's now awaiting approval and locked — contact the Student Engagement team if something needs changing.",
   );
 }
