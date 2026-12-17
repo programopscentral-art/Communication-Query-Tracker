@@ -131,6 +131,15 @@ export default async function AdminEvent({
               {uni?.name ?? "the university"}&apos;s staff with your remarks (shown on their event page and board, and sent to them as a Teams
               card when Teams is on for {uni?.name ?? "the university"}); they fix it and resubmit. Both are recorded in History.
             </p>
+            {/* Resubmitted: what the last send-back asked for, so the approver can check it was fixed. */}
+            {ev.report_send_backs > 0 && ev.report_review_remarks && (
+              <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 font-ui text-sm text-amber-900">
+                <p className="font-semibold">
+                  🔁 Resubmitted — last sent back {fmtIST(ev.report_reviewed_at)} by {name(ev.report_reviewed_by)}, asking for:
+                </p>
+                <p className="mt-1 whitespace-pre-line break-words text-ink">{ev.report_review_remarks}</p>
+              </div>
+            )}
             <ReviewReportPanel eventId={ev.id} university={uni?.name ?? "the university"} />
           </div>
         )}
