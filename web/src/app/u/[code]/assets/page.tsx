@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUniversityAccess, hasAdminAccess } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { loadDispatches, rowPhotos, signPhotos, toDTOs, universityStaff } from "@/lib/assetQueries";
+import { loadAssetTiming, loadDispatches, rowPhotos, signPhotos, toDTOs, universityStaff } from "@/lib/assetQueries";
 import { dueDate, fmtDay, isWaiting, itemsSummary, shownStatus, istToday } from "@/lib/assets";
 import { StatusPill } from "@/components/assets/AssetBits";
 import { StaffDispatch } from "@/components/assets/StaffAssets";
@@ -22,11 +22,12 @@ export default async function StaffAssetsPage({ params, searchParams }: { params
   if (!uni) notFound();
 
   const mine = (r: { receivers: { boa_id: string }[] }) => !!user.boa_id && r.receivers.some((x) => x.boa_id === user.boa_id);
-  const all = (await loadDispatches(supabase)).filter((r) => r.d.university_id === uni.id && r.d.status !== "cancelled");
+  const [loaded, timing] = await Promise.all([loadDispatches(supabase), loadAssetTiming()]);
+  const all = loaded.filter((r) => r.d.university_id === uni.id && r.d.status !== "cancelled");
   // Staff: only their own (the row rules already do this). Admins looking at a board: the university's, view only
   // (they can confirm only dispatches they are ticked on).
   const rows = hasAdminAccess(user) ? all : all.filter(mine);
-  rows.sort((a, b) => (ORDER[a.d.status] ?? 3) - (ORDER[b.d.status] ?? 3) || dueDate(a.d).localeCompare(dueDate(b.d)));
+  rows.sort((a, b) => (ORDER[a.d.status] ?? 3) - (ORDER[b.d.status] ?? 3) || dueDate(a.d, timing).localeCompare(dueDate(b.d, timing)));
   const today = istToday();
   const waitingMine = rows.filter((r) => isWaiting(r.d) && mine(r)).length;
 
@@ -38,7 +39,7 @@ export default async function StaffAssetsPage({ params, searchParams }: { params
     return (
       <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
         <Link href={`/u/${code}/assets`} className="font-ui text-sm font-semibold text-muted hover:text-ink">← All dispatches</Link>
-        <StaffDispatch row={dto} urls={urls} canAck={user.canEdit && mine(selected) && isWaiting(selected.d)} />
+        <StaffDispatch row={dto} urls={urls} canAck={user.canEdit && mine(selected) && isWaiting(selected.d)} timing={timing} />
       </div>
     );
   }
@@ -56,7 +57,7 @@ export default async function StaffAssetsPage({ params, searchParams }: { params
           <p className="rounded-xl border border-dashed border-line px-4 py-10 text-center text-sm text-muted">No dispatches for you yet.</p>
         )}
         {rows.map((r) => {
-          const s = shownStatus(r.d, today);
+          const s = shownStatus(r.d, today, timing);
           const meta = [r.d.code, r.d.courier, r.d.event_name].filter(Boolean).join(" / ");
           return (
             <Link key={r.d.id} href={`/u/${code}/assets?d=${r.d.id}`}
@@ -73,7 +74,7 @@ export default async function StaffAssetsPage({ params, searchParams }: { params
               </div>
               <div className="shrink-0 text-right">
                 <StatusPill s={s} />
-                <p className="mt-1 font-ui text-xs text-muted">{isWaiting(r.d) ? `Due ${fmtDay(dueDate(r.d))}` : `Sent ${fmtDay(r.d.dispatch_date)}`}</p>
+                <p className="mt-1 font-ui text-xs text-muted">{isWaiting(r.d) ? `Due ${fmtDay(dueDate(r.d, timing))}` : `Sent ${fmtDay(r.d.dispatch_date)}`}</p>
               </div>
             </Link>
           );

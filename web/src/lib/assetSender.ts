@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildAssetCard, inQuietWindow, isTaggableEmail, NOT_TAGGED_REASON, scrub, type AssetCardKind, type PostResult } from "@/lib/teamsCard";
-import { fmtDay, itemsSummary } from "@/lib/assets";
+import { daysBetween, fmtDay, istToday, itemsSummary } from "@/lib/assets";
 import type { TeamsSettings } from "@/lib/teamsSender";
 
 // Sends the queued Assets Teams cards (asset_cards, 0074) — its own step after post and report reminders in the
@@ -14,7 +14,7 @@ import type { TeamsSettings } from "@/lib/teamsSender";
 type DB = SupabaseClient<any>;
 type Post = (url: string, payload: unknown) => Promise<PostResult>;
 
-type Card = { id: number; dispatch_id: string; kind: AssetCardKind; boa_ids: string[]; remarks: string | null; attempts: number };
+type Card = { id: number; dispatch_id: string; kind: AssetCardKind; boa_ids: string[]; remarks: string | null; attempts: number; created_at: string };
 export type AssetSendResult = { ran: boolean; quiet?: boolean; cards: number; failed: number; skipped: number; retry: number };
 
 const MAX_ATTEMPTS = 4;
@@ -47,12 +47,12 @@ export async function sendAssetCards(
 
   const dIds = [...new Set(cards.map((c) => c.dispatch_id))];
   const [{ data: ds, error: de }, { data: items }, { data: staff }] = await Promise.all([
-    supabase.from("asset_dispatches").select("id, code, status, courier, tracking_id, expected_delivery, event_name, university_id, universities(id, name, code)").in("id", dIds),
+    supabase.from("asset_dispatches").select("id, code, status, rounds, clock_start, courier, tracking_id, expected_delivery, event_name, university_id, universities(id, name, code)").in("id", dIds),
     supabase.from("asset_items").select("dispatch_id, position, name, qty").in("dispatch_id", dIds).order("position"),
     supabase.from("boas").select("id, name, email, active").in("id", [...new Set(cards.flatMap((c) => c.boa_ids))]),
   ]);
   if (de) throw new Error(`Couldn't read dispatches: ${de.message}`);
-  type D = { id: string; code: string; status: string; courier: string; tracking_id: string | null; expected_delivery: string; event_name: string | null; university_id: string; universities: { id: string; name: string; code: string } | null };
+  type D = { id: string; code: string; status: string; rounds: number; clock_start: string; courier: string; tracking_id: string | null; expected_delivery: string; event_name: string | null; university_id: string; universities: { id: string; name: string; code: string } | null };
   const byId = new Map(((ds ?? []) as unknown as D[]).map((d) => [d.id, d]));
   const staffById = new Map(((staff ?? []) as { id: string; name: string; email: string | null; active: boolean }[]).map((b) => [b.id, b]));
   const { data: recv } = await supabase.from("asset_dispatch_receivers").select("dispatch_id, boa_id").in("dispatch_id", dIds);
@@ -114,6 +114,9 @@ export async function sendAssetCards(
       items: itemsSummary((items ?? []).filter((i) => i.dispatch_id === d.id) as { name: string; qty: number }[]),
       courier: d.courier, trackingId: d.tracking_id, expected: fmtDay(d.expected_delivery), eventName: d.event_name,
       receivers: receiverNames, remarks: c.remarks,
+      // Escalation heading: how late it was when the daily step queued it (0075: the days are a setting).
+      lateDays: c.kind === "escalation" ? daysBetween(d.clock_start, istToday(new Date(c.created_at))) : undefined,
+      fromSendBack: d.rounds > 0 && d.status === "sentback",
       tagged: tagged.map((p) => ({ name: p.name, email: p.email! })), notTagged,
     }));
     const message = scrub(r.message, 300);

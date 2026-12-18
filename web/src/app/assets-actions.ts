@@ -162,3 +162,18 @@ export async function remindDispatch(input: { id: string }): Promise<AssetResult
   const note = await postNow(r);
   return { ok: true, id: input.id, message: note ? `Reminder queued for ${r.names}${note}.` : `Reminder sent to ${r.names}.` };
 }
+
+/** Settings → Assets reminders (0075): reminder hour (IST) and days. Full admins only — save_asset_settings()
+ *  checks that, the ranges, "after the reminder" and quiet hours, and writes the History entry. */
+export async function saveAssetTiming(input: { remindHour: number; remindDays: number; escalateDays: number }): Promise<AssetResult> {
+  await requireAppUser();
+  const n = (v: unknown) => (typeof v === "number" && Number.isInteger(v) ? v : null);
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("save_asset_settings", {
+    p_remind_hour: n(input.remindHour), p_remind_after_days: n(input.remindDays), p_escalate_after_days: n(input.escalateDays),
+  });
+  if (error) return refusal(error);
+  revalidatePath("/admin/asset-reminders");
+  revalidate();
+  return { ok: true, message: "Assets reminder settings saved. Applies to all open dispatches." };
+}

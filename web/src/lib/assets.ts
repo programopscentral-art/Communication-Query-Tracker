@@ -71,26 +71,68 @@ export function fmtDay(d: string | null | undefined): string {
   return `${String(day).padStart(2, "0")} ${MONTHS[m - 1]} ${y}`;
 }
 
+// ── Reminder timing (0075: Settings → Assets reminders) ─────────────────────
+/** When the Assets reminders go out: hour (IST, 0–23) and days after clock_start. */
+export type AssetTiming = { remindHour: number; remindDays: number; escalateDays: number };
+/** The 0074 behaviour and the 0075 seed row. */
+export const DEFAULT_TIMING: AssetTiming = { remindHour: 10, remindDays: 1, escalateDays: 2 };
+export const days = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
+/** 10 → "10:00 AM", 0 → "12:00 AM", 13 → "1:00 PM". */
+export function hourLabel(h: number): string {
+  return `${h % 12 === 0 ? 12 : h % 12}:00 ${h < 12 ? "AM" : "PM"}`;
+}
+const toMin = (hhmm: string) => { const [h, m] = hhmm.split(":").map(Number); return (h || 0) * 60 + (m || 0); };
+/** Is h:00 IST inside the Teams quiet hours? Same rule as inQuietWindow() and the database's asset_hour_in_quiet(). */
+export function hourInQuiet(h: number, quietStart: string, quietEnd: string): boolean {
+  const m = h * 60, a = toMin(quietStart), b = toMin(quietEnd);
+  if (a === b) return false;
+  return a < b ? m >= a && m < b : m >= a || m < b;
+}
+/** The first problem with a setting, in the words the database uses; null when fine. */
+export function timingProblem(t: AssetTiming, quietStart: string, quietEnd: string): string | null {
+  if (!Number.isInteger(t.remindHour) || t.remindHour < 0 || t.remindHour > 23) return "Pick a reminder time.";
+  if (!Number.isInteger(t.remindDays) || t.remindDays < 1 || t.remindDays > 7) return "Remind after must be 1 to 7 days.";
+  if (!Number.isInteger(t.escalateDays) || t.escalateDays < 2 || t.escalateDays > 14) return "Escalate after must be 2 to 14 days.";
+  if (t.escalateDays <= t.remindDays) return "Escalation must be after the reminder.";
+  if (hourInQuiet(t.remindHour, quietStart, quietEnd)) return "That hour is inside quiet hours.";
+  return null;
+}
+/** "10:00 AM, remind after 1 day, escalate after 2 days" (History). */
+export function describeTiming(t: AssetTiming): string {
+  return `${hourLabel(t.remindHour)}, remind after ${days(t.remindDays)}, escalate after ${days(t.escalateDays)}`;
+}
+/** "20 Dec". */
+export function fmtShortDay(d: string): string {
+  return fmtDay(d).slice(0, 6);
+}
+/** Preview under the settings form, for a dispatch expected on `expected`. */
+export function timingPreview(t: AssetTiming, expected: string): string {
+  const at = hourLabel(t.remindHour);
+  return `Expected ${fmtShortDay(expected)} → reminder ${fmtShortDay(addDays(expected, t.remindDays))} at ${at}, escalation ${fmtShortDay(addDays(expected, t.escalateDays))} at ${at}. After a send back, the same days count from the send-back date.`;
+}
+
 // ── Status ───────────────────────────────────────────────────────────────────
 /** The status people see. open/sentback count days from clock_start (IST):
- *  ≤ 1 day → Not submitted (sent back: "Sent back"), > 1 → Due, > 2 → Overdue (sent back always shows "Sent back"). */
-export function shownStatus(d: Pick<Dispatch, "status" | "clock_start">, today = istToday()): ShownStatus {
+ *  ≤ remindDays → Not submitted, > remindDays → Due, > escalateDays → Overdue (sent back always shows "Sent back"). */
+export function shownStatus(d: Pick<Dispatch, "status" | "clock_start">, today = istToday(), t: AssetTiming = DEFAULT_TIMING): ShownStatus {
   if (d.status === "submitted") return "submitted";
   if (d.status === "approved") return "approved";
   if (d.status === "cancelled") return "cancelled";
   if (d.status === "sentback") return "sentback";
   const late = daysBetween(d.clock_start, today);
-  if (late > 2) return "overdue";
-  if (late > 1) return "due";
+  if (late > t.escalateDays) return "overdue";
+  if (late > t.remindDays) return "due";
   return "not_submitted";
 }
-/** Overdue card: open or sent back, more than 2 days past clock_start. */
-export function isOverdue(d: Pick<Dispatch, "status" | "clock_start">, today = istToday()): boolean {
-  return (d.status === "open" || d.status === "sentback") && daysBetween(d.clock_start, today) > 2;
+/** Overdue card: open or sent back, more than escalateDays past clock_start. */
+export function isOverdue(d: Pick<Dispatch, "status" | "clock_start">, today = istToday(), t: AssetTiming = DEFAULT_TIMING): boolean {
+  return (d.status === "open" || d.status === "sentback") && daysBetween(d.clock_start, today) > t.escalateDays;
 }
 export const isWaiting = (d: Pick<Dispatch, "status">) => d.status === "open" || d.status === "sentback";
-/** "Due date" shown in lists = clock_start + 1 day. */
-export const dueDate = (d: Pick<Dispatch, "clock_start">) => addDays(d.clock_start, 1);
+/** "Due date" shown in lists = clock_start + remindDays (the reminder day). */
+export const dueDate = (d: Pick<Dispatch, "clock_start">, t: AssetTiming = DEFAULT_TIMING) => addDays(d.clock_start, t.remindDays);
+/** The day PM and COS are tagged = clock_start + escalateDays. */
+export const escalationDate = (d: Pick<Dispatch, "clock_start">, t: AssetTiming = DEFAULT_TIMING) => addDays(d.clock_start, t.escalateDays);
 
 // ── Text ─────────────────────────────────────────────────────────────────────
 /** "2 × Camera, 10 × Trophies". */
@@ -220,11 +262,11 @@ export const STAT_CARDS: { key: StatFilter; label: string; tone: string }[] = [
   { key: "approved", label: "Approved", tone: "green" },
   { key: "cancelled", label: "Cancelled", tone: "muted" },
 ];
-export function inStat(d: Pick<Dispatch, "status" | "clock_start">, k: StatFilter, today = istToday()): boolean {
+export function inStat(d: Pick<Dispatch, "status" | "clock_start">, k: StatFilter, today = istToday(), t: AssetTiming = DEFAULT_TIMING): boolean {
   switch (k) {
     case "all": return true;
     case "not_submitted": return d.status === "open";
-    case "overdue": return isOverdue(d, today);
+    case "overdue": return isOverdue(d, today, t);
     default: return d.status === k;
   }
 }

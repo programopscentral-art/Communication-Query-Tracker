@@ -3,13 +3,13 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { submitAck } from "@/app/assets-actions";
-import { OUTCOME_LABEL, ackProblems, itemMeta, shownStatus, type AckDraft, type Outcome } from "@/lib/assets";
+import { OUTCOME_LABEL, ackProblems, itemMeta, shownStatus, type AckDraft, type AssetTiming, type Outcome } from "@/lib/assets";
 import { DispatchFacts, ItemsList, Label, Photos, PhotoPicker, StatusPill, Toast, fmtStamp, useToast, type PickedPhoto, type RowDTO } from "./AssetBits";
 
 const OUTCOMES: Outcome[] = ["received", "damaged", "missing"];
 
 /** One dispatch, full width: facts, note, SE photos; the confirmation form while it waits for this person. */
-export function StaffDispatch({ row, urls, canAck }: { row: RowDTO; urls: Record<string, string>; canAck: boolean }) {
+export function StaffDispatch({ row, urls, canAck, timing }: { row: RowDTO; urls: Record<string, string>; canAck: boolean; timing: AssetTiming }) {
   const d = row.d;
   const { toast, show, clear } = useToast();
   return (
@@ -17,7 +17,7 @@ export function StaffDispatch({ row, urls, canAck }: { row: RowDTO; urls: Record
       <div className="card p-5 sm:p-7">
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="font-display text-2xl font-extrabold text-ink">{d.code}</h1>
-          <StatusPill s={shownStatus(d)} />
+          <StatusPill s={shownStatus(d, undefined, timing)} />
         </div>
         <div className="mt-5"><DispatchFacts row={row} /></div>
         {d.note && <div className="mt-4"><Label>Note</Label><p className="mt-0.5 whitespace-pre-line font-ui text-sm text-ink">{d.note}</p></div>}

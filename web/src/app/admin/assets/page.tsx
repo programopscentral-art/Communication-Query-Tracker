@@ -1,6 +1,6 @@
 import { requireAdmin, isFullAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { loadDispatches, rowPhotos, signPhotos, toDTOs, universityStaff } from "@/lib/assetQueries";
+import { loadAssetTiming, loadDispatches, rowPhotos, signPhotos, toDTOs, universityStaff } from "@/lib/assetQueries";
 import { DEFAULT_CATEGORIES, DEFAULT_COURIERS } from "@/lib/assets";
 import { AdminAssets } from "@/components/assets/AdminAssets";
 
@@ -17,10 +17,11 @@ export default async function AssetsPage({ searchParams }: { searchParams: Promi
   const sp = await searchParams;
   const supabase = await createClient();
 
-  const [rows, { data: unis }] = await Promise.all([
+  const [rows, { data: unis }, timing] = await Promise.all([
     loadDispatches(supabase),
     // Pickers: visible, not hidden universities (concealed ones are hidden from every login by the row rules).
     supabase.from("universities").select("id, name").eq("hidden", false).order("name"),
+    loadAssetTiming(),
   ]);
   const staffByUni = await universityStaff(supabase, [...new Set([...(unis ?? []).map((u) => u.id as string), ...rows.map((r) => r.d.university_id)])]);
   const [dtos, urls] = await Promise.all([toDTOs(supabase, rows, staffByUni), signPhotos(rows.flatMap(rowPhotos))]);
@@ -43,6 +44,7 @@ export default async function AssetsPage({ searchParams }: { searchParams: Promi
         products: uniq(rows.flatMap((r) => r.items.map((i) => i.name))),
       }}
       nextCode={nextCode}
+      timing={{ remindHour: timing.remindHour, remindDays: timing.remindDays, escalateDays: timing.escalateDays }}
       initialSelected={sp.d && /^[0-9a-f-]{36}$/i.test(sp.d) ? sp.d : null}
     />
   );

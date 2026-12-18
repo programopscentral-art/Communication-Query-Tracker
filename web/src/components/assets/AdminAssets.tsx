@@ -4,7 +4,7 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { cancelDispatch, remindDispatch, reviewDispatch } from "@/app/assets-actions";
 import {
-  ACK_FILTER_LABEL, STAT_CARDS, dueDate, fmtDay, inStat, isWaiting, itemsSummary, matchesFilters, missingLines, shownStatus, istToday, type AckFilter, type Filters, type Receiver, type StatFilter,
+  ACK_FILTER_LABEL, STAT_CARDS, dueDate, escalationDate, fmtDay, hourLabel, inStat, isWaiting, itemsSummary, matchesFilters, missingLines, shownStatus, istToday, type AckFilter, type AssetTiming, type Filters, type Receiver, type StatFilter,
 } from "@/lib/assets";
 import {
   DispatchFacts, ItemsList, Label, LogList, Photos, StatusPill, Toast, fmtStamp, useToast, type RowDTO,
@@ -20,7 +20,7 @@ const DOT: Record<string, string> = {
 const EMPTY: Filters = { q: "", mine: true, uni: "", cat: "", product: "", staff: "", from: "", to: "", ack: "" };
 
 export function AdminAssets({
-  rows, urls, me, canEdit, universities, staffByUni, suggestions, nextCode, initialSelected,
+  rows, urls, me, canEdit, universities, staffByUni, suggestions, nextCode, initialSelected, timing,
 }: {
   rows: RowDTO[];
   urls: Record<string, string>;
@@ -31,6 +31,8 @@ export function AdminAssets({
   suggestions: { events: string[]; couriers: string[]; categories: string[]; products: string[] };
   nextCode: string;
   initialSelected: string | null;
+  /** Settings → Assets reminders (0075). */
+  timing: AssetTiming;
 }) {
   const router = useRouter();
   const today = istToday();
@@ -43,8 +45,8 @@ export function AdminAssets({
 
   const full = useMemo(() => rows.map((r) => ({ ...r, ackMap: new Map(r.acks.map((a) => [a.item_id, a])) })), [rows]);
   const filtered = full.filter((r) => matchesFilters({ ...r, acks: r.ackMap }, f, me));
-  const counts = Object.fromEntries(STAT_CARDS.map((c) => [c.key, filtered.filter((r) => inStat(r.d, c.key, today)).length])) as Record<StatFilter, number>;
-  const shown = filtered.filter((r) => inStat(r.d, stat, today));
+  const counts = Object.fromEntries(STAT_CARDS.map((c) => [c.key, filtered.filter((r) => inStat(r.d, c.key, today, timing)).length])) as Record<StatFilter, number>;
+  const shown = filtered.filter((r) => inStat(r.d, stat, today, timing));
   const selected = full.find((r) => r.d.id === sel) ?? null;
 
   const anyFilter = f.q || f.uni || f.cat || f.product || f.staff || f.from || f.to || f.ack;
@@ -108,6 +110,7 @@ export function AdminAssets({
           init={form}
           universities={universities}
           staffByUni={staffByUni}
+          timing={timing}
           suggestions={suggestions}
           nextCode={nextCode}
           onClose={() => setForm(null)}
@@ -161,7 +164,7 @@ export function AdminAssets({
               </thead>
               <tbody className="divide-y divide-line-soft">
                 {shown.map((r) => {
-                  const s = shownStatus(r.d, today);
+                  const s = shownStatus(r.d, today, timing);
                   return (
                     <tr key={r.d.id} onClick={() => setSel(r.d.id)} className={`cursor-pointer align-top hover:bg-canvas ${sel === r.d.id ? "bg-accent-soft" : ""}`}>
                       <td className="px-4 py-3">
@@ -178,7 +181,7 @@ export function AdminAssets({
                       </td>
                       <td className="px-4 py-3">
                         <StatusPill s={s} />
-                        {isWaiting(r.d) && <p className="mt-1 font-ui text-xs text-muted">Due {fmtDay(dueDate(r.d))}</p>}
+                        {isWaiting(r.d) && <p className="mt-1 font-ui text-xs text-muted">Due {fmtDay(dueDate(r.d, timing))}</p>}
                       </td>
                     </tr>
                   );
@@ -192,7 +195,7 @@ export function AdminAssets({
         {/* detail */}
         <div>
           {selected ? (
-            <Detail key={selected.d.id} r={selected} urls={urls} canEdit={canEdit} today={today}
+            <Detail key={selected.d.id} r={selected} urls={urls} canEdit={canEdit} today={today} timing={timing}
               onToast={show}
               onEdit={() => openForm(editInit(selected))}
               onMissing={() => openForm(missingInit(selected))}
@@ -217,12 +220,13 @@ function Sel({ label, value, onChange, options }: { label: string; value: string
 }
 
 function Detail({
-  r, urls, canEdit, today, onToast, onEdit, onMissing, refresh,
+  r, urls, canEdit, today, timing, onToast, onEdit, onMissing, refresh,
 }: {
   r: RowDTO & { ackMap: Map<string, RowDTO["acks"][number]> };
   urls: Record<string, string>;
   canEdit: boolean;
   today: string;
+  timing: AssetTiming;
   onToast: (tone: "ok" | "error", text: string) => void;
   onEdit: () => void;
   onMissing: () => void;
@@ -238,7 +242,7 @@ function Detail({
       const res = await fn();
       if (res.ok) { onToast("ok", res.message); after?.(); refresh(); } else onToast("error", res.error);
     });
-  const s = shownStatus(d, today);
+  const s = shownStatus(d, today, timing);
   const waiting = isWaiting(d);
   const hasMissing = d.status === "approved" && missingLines(r.items, r.ackMap).length > 0;
 
@@ -294,7 +298,7 @@ function Detail({
 
       {waiting && (
         <p className="mt-4 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 font-ui text-sm text-blue-900">
-          Waiting for {r.receivers.map((x) => x.name).join(", ") || "the receivers"} to confirm what arrived. Teams reminder 1 day after the {d.status === "sentback" ? "send-back" : "expected date"}; {r.escalationNames || "PM and COS"} tagged after 2 days.
+          Waiting for {r.receivers.map((x) => x.name).join(", ") || "the receivers"} to confirm what arrived. Teams reminder on {fmtDay(dueDate(d, timing))} at {hourLabel(timing.remindHour)}; {r.escalationNames || "PM and COS"} tagged on {fmtDay(escalationDate(d, timing))}.
         </p>
       )}
       {d.status === "sentback" && d.review_remark && (

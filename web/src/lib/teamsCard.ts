@@ -358,6 +358,9 @@ export type AssetCardInput = {
   eventName: string | null;
   receivers: string; // receivers' names (shown on the escalation card)
   remarks?: string | null; // send-back remarks / cancel reason
+  /** Escalation: days past the expected (or send-back) date when it was queued — the setting since 0075. */
+  lateDays?: number;
+  fromSendBack?: boolean;
   tagged: CardPerson[];
   notTagged: string[];
 };
@@ -370,7 +373,9 @@ export function buildAssetCard(d: AssetCardInput) {
     added: `📦 You've been added to ${d.code} for ${d.university}`,
     reminder: `⏰ Please confirm what arrived — ${d.code}`,
     manual: `⏰ Please confirm what arrived — ${d.code}`,
-    escalation: `⚠️ ${d.code} not confirmed — 2 days past the expected date`,
+    escalation: d.lateDays && d.lateDays > 0
+      ? `⚠️ ${d.code} not confirmed — ${d.lateDays} day${d.lateDays === 1 ? "" : "s"} past the ${d.fromSendBack ? "send-back" : "expected"} date`
+      : `⚠️ ${d.code} not confirmed`,
     sent_back: `↩️ ${d.code} sent back — please check and resubmit`,
     cancelled: `🚫 ${d.code} cancelled`,
   };

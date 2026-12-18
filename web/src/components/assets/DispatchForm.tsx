@@ -3,8 +3,8 @@
 import { useMemo, useRef, useState, useTransition } from "react";
 import { saveDispatch } from "@/app/assets-actions";
 import {
-  CONDITIONS, formProblem, isBlankLine, isPoc, istToday, slotOf, sortReceivers, splitLine,
-  type Condition, type ItemLine, type Receiver,
+  CONDITIONS, days, formProblem, hourLabel, isBlankLine, isPoc, istToday, slotOf, sortReceivers, splitLine,
+  type AssetTiming, type Condition, type ItemLine, type Receiver,
 } from "@/lib/assets";
 import { Label, PhotoPicker, type PickedPhoto } from "./AssetBits";
 
@@ -36,11 +36,12 @@ let keySeq = 0;
 const newKey = () => `l${++keySeq}`;
 
 export function DispatchForm({
-  init, universities, staffByUni, suggestions, nextCode, onClose, onSaved, onError,
+  init, universities, staffByUni, timing, suggestions, nextCode, onClose, onSaved, onError,
 }: {
   init: FormInit;
   universities: { id: string; name: string }[];
   staffByUni: Record<string, Receiver[]>;
+  timing: AssetTiming;
   suggestions: { events: string[]; couriers: string[]; categories: string[]; products: string[] };
   nextCode: string;
   onClose: () => void;
@@ -193,7 +194,7 @@ export function DispatchForm({
         </button>
         <button type="button" onClick={onClose} disabled={pending} className="rounded-full border border-line px-5 py-2.5 font-ui text-sm font-semibold text-ink hover:border-accent hover:text-accent">Cancel</button>
         <p className="font-ui text-xs text-muted">
-          {editing ? "Only newly ticked people get a Teams card." : "The ticked people get a Teams card now, a reminder 1 day after the expected date, and PM / COS are tagged after 2 days."}
+          {editing ? "Only newly ticked people get a Teams card." : `The ticked people get a Teams card now, a reminder ${days(timing.remindDays)} after the expected date (${hourLabel(timing.remindHour)}), and PM / COS are tagged after ${days(timing.escalateDays)}.`}
         </p>
       </div>
     </div>

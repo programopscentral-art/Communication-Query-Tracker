@@ -2,7 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { PROOF_BUCKET } from "@/lib/proof";
-import type { AssetAck, AssetItem, Dispatch, LogRow, Receiver, Row } from "@/lib/assets";
+import { DEFAULT_TIMING, type AssetAck, type AssetItem, type AssetTiming, type Dispatch, type LogRow, type Receiver, type Row } from "@/lib/assets";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type DB = SupabaseClient<any>;
@@ -151,7 +151,7 @@ export async function universityStaff(supabase: DB, universityIds: string[]): Pr
   return out;
 }
 
-/** PM / COS of a university, for "… tagged after 2 days": "Lalitha (PM) and Sandeep (COS)". */
+/** PM / COS of a university, for "… tagged on <date>": "Lalitha (PM) and Sandeep (COS)". */
 export function escalationNames(staff: Receiver[] | undefined): string {
   const people = (staff ?? []).filter((s) => ["PM", "COS"].includes((s.designation ?? "").trim().toUpperCase()));
   const parts = people.map((s) => `${s.name} (${(s.designation ?? "").trim().toUpperCase()})`);
@@ -186,4 +186,19 @@ function omitDispatch<T extends object>(x: T): T {
   const copy = { ...x } as T & { dispatch_id?: string };
   delete copy.dispatch_id;
   return copy;
+}
+
+// ── Reminder timing (0075) ──────────────────────────────────────────────────
+export type AssetTimingInfo = AssetTiming & { updatedBy: string | null; updatedAt: string | null };
+
+/** The Assets reminder setting. Read with the service connection: staff screens need the days too, but the row
+ *  rules let only admins read the table. Falls back to the defaults (= the 0074 behaviour) if it can't be read. */
+export async function loadAssetTiming(): Promise<AssetTimingInfo> {
+  const { data } = await createAdminClient()
+    .from("asset_settings").select("remind_hour, remind_after_days, escalate_after_days, updated_by, updated_at").eq("id", 1).maybeSingle();
+  if (!data) return { ...DEFAULT_TIMING, updatedBy: null, updatedAt: null };
+  return {
+    remindHour: data.remind_hour as number, remindDays: data.remind_after_days as number, escalateDays: data.escalate_after_days as number,
+    updatedBy: (data.updated_by as string | null) ?? null, updatedAt: (data.updated_by ? (data.updated_at as string) : null),
+  };
 }

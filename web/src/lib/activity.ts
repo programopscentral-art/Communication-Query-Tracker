@@ -1,4 +1,5 @@
 import { STATUS_LABEL } from "@/lib/format";
+import { describeTiming } from "@/lib/assets";
 
 type Change = { from?: unknown; to?: unknown };
 export type Changes = {
@@ -34,7 +35,10 @@ export type Changes = {
     change?: string; name?: string; from?: string | null; to?: string | null; count?: number;
     universities?: string[]; added?: string[]; removed?: string[];
   };
+  // 0075: Settings → Assets reminders (one entry per save that changed something)
+  asset_settings?: { from?: TimingJson; to?: TimingJson; by?: string };
 };
+type TimingJson = { hour?: number; remind?: number; escalate?: number };
 
 export type PostGroupChange = {
   change?: "edited" | "deleted" | "deleted_selected"; // deleted_selected = My posts → Delete selected (0063)
@@ -138,6 +142,11 @@ export function describeChange(changes: Changes | null): string[] {
   if (!changes) return [];
   const out: string[] = [];
   if (changes.post_group) return [describeGroupChange(changes.post_group)];
+  if (changes.asset_settings) {
+    const a = changes.asset_settings;
+    const t = (x?: TimingJson) => (x ? describeTiming({ remindHour: x.hour ?? 0, remindDays: x.remind ?? 0, escalateDays: x.escalate ?? 0 }) : "—");
+    return [`⏰ Assets reminders changed: ${t(a.from)} → ${t(a.to)} by ${a.by ?? "an admin"}`];
+  }
   if (changes.data_source_mode) {
     const f = String(changes.data_source_mode.from), t = String(changes.data_source_mode.to);
     return [`🔀 Data source: ${SOURCE_LABEL[f] ?? f} → ${SOURCE_LABEL[t] ?? t}`];

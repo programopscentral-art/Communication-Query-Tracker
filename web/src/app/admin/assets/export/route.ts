@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { loadDispatches, userNames } from "@/lib/assetQueries";
+import { loadAssetTiming, loadDispatches, userNames } from "@/lib/assetQueries";
 import {
   ACK_FILTER_LABEL, STATUS_LABEL, ackLabel, fmtDay, inStat, istToday, matchesFilters, shownStatus,
   type AckFilter, type Filters, type StatFilter,
@@ -37,7 +37,8 @@ export async function GET(req: NextRequest) {
 
   const supabase = await createClient();
   const today = istToday();
-  const rows = (await loadDispatches(supabase)).filter((r) => matchesFilters(r, f, me.id) && inStat(r.d, stat, today));
+  const [loaded, timing] = await Promise.all([loadDispatches(supabase), loadAssetTiming()]);
+  const rows = loaded.filter((r) => matchesFilters(r, f, me.id) && inStat(r.d, stat, today, timing));
   const names = await userNames(rows.flatMap((r) => [r.d.ack_by, r.d.reviewed_by]));
 
   const lines = [HEADERS.map(cell).join(",")];
@@ -49,7 +50,7 @@ export async function GET(req: NextRequest) {
       const showAck = d.status === "submitted" || d.status === "approved" || d.status === "sentback";
       lines.push([
         d.code, r.raiser, fmtDay(d.dispatch_date), d.origin, r.universityName, r.receivers.map((x) => x.name).join(", "), d.event_name,
-        d.courier, d.tracking_id, fmtDay(d.expected_delivery), STATUS_LABEL[shownStatus(d, today)],
+        d.courier, d.tracking_id, fmtDay(d.expected_delivery), STATUS_LABEL[shownStatus(d, today, timing)],
         i.name, i.category, i.asset_tag, i.serial, i.condition, i.qty,
         ackLabel(showAck ? a : undefined), showAck && a ? a.qty_received : "",
         d.ack_by ? names.get(d.ack_by) ?? "" : "", d.ack_note, reviewed,
