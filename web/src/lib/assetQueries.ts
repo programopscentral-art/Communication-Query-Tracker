@@ -1,0 +1,189 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { PROOF_BUCKET } from "@/lib/proof";
+import type { AssetAck, AssetItem, Dispatch, LogRow, Receiver, Row } from "@/lib/assets";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type DB = SupabaseClient<any>;
+
+const DISPATCH_COLS =
+  "id, code, created_by, university_id, event_name, origin, dispatch_date, courier, tracking_id, tracking_url, expected_delivery, note, packed_photos, receipt_photos, status, rounds, clock_start, ack_note, ack_by, ack_at, review_remark, reviewed_by, reviewed_at, cancel_reason, cancelled_by, cancelled_at, created_at, updated_at";
+
+async function paged<T>(fetch: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await fetch(from, from + 999);
+    if (error) throw new Error(error.message);
+    out.push(...(data ?? []));
+    if (!data || data.length < 1000) break;
+  }
+  return out;
+}
+const chunks = <T,>(xs: T[], n = 200) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
+
+export type LoadedRow = Row & { universityCode: string };
+
+/** Every dispatch the signed-in user may read (row rules decide: admins all; staff only theirs, not cancelled),
+ *  with items, confirmations, receivers, university and the raiser's name. */
+export async function loadDispatches(supabase: DB, opts: { ids?: string[] } = {}): Promise<LoadedRow[]> {
+  const ds = await paged<Dispatch>((a, b) => {
+    let q = supabase.from("asset_dispatches").select(DISPATCH_COLS).order("created_at", { ascending: false }).range(a, b);
+    if (opts.ids) q = q.in("id", opts.ids);
+    return q;
+  });
+  if (!ds.length) return [];
+  const ids = ds.map((d) => d.id);
+  const items: (AssetItem & { dispatch_id: string })[] = [];
+  const acks: (AssetAck & { dispatch_id: string })[] = [];
+  const recv: { dispatch_id: string; boa_id: string }[] = [];
+  for (const part of chunks(ids)) {
+    const [i, k, r] = await Promise.all([
+      supabase.from("asset_items").select("id, dispatch_id, position, name, category, asset_tag, serial, qty, condition, remarks").in("dispatch_id", part).order("position"),
+      supabase.from("asset_item_acks").select("item_id, dispatch_id, outcome, qty_received, photos").in("dispatch_id", part),
+      supabase.from("asset_dispatch_receivers").select("dispatch_id, boa_id").in("dispatch_id", part),
+    ]);
+    for (const x of [i, k, r]) if (x.error) throw new Error(x.error.message);
+    items.push(...((i.data ?? []) as typeof items));
+    acks.push(...((k.data ?? []) as typeof acks));
+    recv.push(...((r.data ?? []) as typeof recv));
+  }
+
+  const uniIds = [...new Set(ds.map((d) => d.university_id))];
+  const { data: unis } = await supabase.from("universities").select("id, name, code").in("id", uniIds);
+  const uniById = new Map((unis ?? []).map((u) => [u.id as string, u as { id: string; name: string; code: string }]));
+  const people = await receiverDetails(supabase, recv.map((r) => ({ boa_id: r.boa_id, university_id: ds.find((d) => d.id === r.dispatch_id)!.university_id })));
+  const names = await userNames([...new Set(ds.map((d) => d.created_by))]);
+
+  return ds.map((d) => ({
+    d,
+    universityName: uniById.get(d.university_id)?.name ?? "—",
+    universityCode: uniById.get(d.university_id)?.code ?? "",
+    raiser: names.get(d.created_by) ?? "—",
+    items: items.filter((i) => i.dispatch_id === d.id),
+    acks: new Map(acks.filter((a) => a.dispatch_id === d.id).map((a) => [a.item_id, a])),
+    receivers: recv.filter((r) => r.dispatch_id === d.id).map((r) => people.get(`${d.university_id}|${r.boa_id}`) ?? {
+      boa_id: r.boa_id, name: "—", designation: null, employee_id: null, receive_reminders: false, email: null, active: false,
+    }),
+  }));
+}
+
+/** Staff details for (university, staff) pairs: name, designation, employee ID, "receive reminders" at that university. */
+export async function receiverDetails(supabase: DB, pairs: { boa_id: string; university_id: string }[]): Promise<Map<string, Receiver>> {
+  const out = new Map<string, Receiver>();
+  const boaIds = [...new Set(pairs.map((p) => p.boa_id))];
+  if (!boaIds.length) return out;
+  const rows: { university_id: string; receive_reminders: boolean; boas: { id: string; name: string; designation: string | null; employee_id: string | null; email: string | null; active: boolean } | null }[] = [];
+  for (const part of chunks(boaIds)) {
+    const { data } = await supabase
+      .from("university_boas")
+      .select("university_id, receive_reminders, boas(id, name, designation, employee_id, email, active)")
+      .in("boa_id", part);
+    rows.push(...((data ?? []) as unknown as typeof rows));
+  }
+  const byPair = new Map(rows.filter((r) => r.boas).map((r) => [`${r.university_id}|${r.boas!.id}`, r]));
+  // A staff member's record without a readable link (e.g. moved university) still has a name.
+  const missing = boaIds.filter((id) => !rows.some((r) => r.boas?.id === id));
+  const loose = new Map<string, { id: string; name: string; designation: string | null; employee_id: string | null; email: string | null; active: boolean }>();
+  if (missing.length) {
+    const { data } = await createAdminClient().from("boas").select("id, name, designation, employee_id, email, active").in("id", missing);
+    for (const b of data ?? []) loose.set(b.id as string, b as never);
+  }
+  for (const p of pairs) {
+    const k = `${p.university_id}|${p.boa_id}`;
+    const r = byPair.get(k);
+    const b = r?.boas ?? loose.get(p.boa_id) ?? [...byPair.values()].find((x) => x.boas?.id === p.boa_id)?.boas;
+    if (!b) continue;
+    out.set(k, {
+      boa_id: b.id, name: b.name, designation: b.designation, employee_id: b.employee_id, email: b.email, active: b.active,
+      receive_reminders: !!r?.receive_reminders,
+    });
+  }
+  return out;
+}
+
+/** Display names for logins (raised by / confirmed by / reviewed by). Names only. */
+export async function userNames(ids: (string | null | undefined)[]): Promise<Map<string, string>> {
+  const list = [...new Set(ids.filter((x): x is string => !!x))];
+  const out = new Map<string, string>();
+  if (!list.length) return out;
+  const { data } = await createAdminClient().from("app_users").select("id, full_name, email, boas(name)").in("id", list);
+  for (const u of (data ?? []) as unknown as { id: string; full_name: string | null; email: string | null; boas: { name: string } | null }[]) {
+    out.set(u.id, u.full_name?.trim() || u.boas?.name?.trim() || u.email || "—");
+  }
+  return out;
+}
+
+export async function loadLog(supabase: DB, dispatchId: string): Promise<LogRow[]> {
+  const { data } = await supabase.from("asset_dispatch_log").select("id, at, actor, text").eq("dispatch_id", dispatchId).order("at").order("id");
+  return (data ?? []) as LogRow[];
+}
+
+/** 10-minute signed links for photo paths that came from rows the user could read. */
+export async function signPhotos(paths: string[]): Promise<Record<string, string>> {
+  const list = [...new Set(paths.filter(Boolean))];
+  if (!list.length) return {};
+  const { data } = await createAdminClient().storage.from(PROOF_BUCKET).createSignedUrls(list, 600);
+  const out: Record<string, string> = {};
+  for (const s of data ?? []) if (s.path && s.signedUrl) out[s.path] = s.signedUrl;
+  return out;
+}
+
+export function rowPhotos(r: Row): string[] {
+  return [...r.d.packed_photos, ...r.d.receipt_photos, ...[...r.acks.values()].flatMap((a) => a.photos)];
+}
+
+/** A university's active staff (for the receiver checkboxes), with slot info. */
+export async function universityStaff(supabase: DB, universityIds: string[]): Promise<Record<string, Receiver[]>> {
+  const out: Record<string, Receiver[]> = {};
+  for (const part of chunks(universityIds)) {
+    const { data } = await supabase
+      .from("university_boas")
+      .select("university_id, receive_reminders, boas(id, name, designation, employee_id, email, active)")
+      .in("university_id", part);
+    for (const r of (data ?? []) as unknown as { university_id: string; receive_reminders: boolean; boas: { id: string; name: string; designation: string | null; employee_id: string | null; email: string | null; active: boolean } | null }[]) {
+      if (!r.boas?.active) continue;
+      const list = (out[r.university_id] ??= []);
+      if (list.some((x) => x.boa_id === r.boas!.id)) continue;
+      list.push({ boa_id: r.boas.id, name: r.boas.name, designation: r.boas.designation, employee_id: r.boas.employee_id, email: r.boas.email, active: true, receive_reminders: r.receive_reminders });
+    }
+  }
+  return out;
+}
+
+/** PM / COS of a university, for "… tagged after 2 days": "Lalitha (PM) and Sandeep (COS)". */
+export function escalationNames(staff: Receiver[] | undefined): string {
+  const people = (staff ?? []).filter((s) => ["PM", "COS"].includes((s.designation ?? "").trim().toUpperCase()));
+  const parts = people.map((s) => `${s.name} (${(s.designation ?? "").trim().toUpperCase()})`);
+  return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0] ?? "";
+}
+
+/** Rows → what the client screens receive (Maps flattened; History, names and PM / COS added). */
+export async function toDTOs(supabase: DB, rows: LoadedRow[], staffByUni: Record<string, Receiver[]>) {
+  const logs: (LogRow & { dispatch_id: string })[] = [];
+  for (const part of chunks(rows.map((r) => r.d.id))) {
+    const { data } = await supabase.from("asset_dispatch_log").select("id, dispatch_id, at, actor, text").in("dispatch_id", part).order("at").order("id");
+    logs.push(...((data ?? []) as typeof logs));
+  }
+  const names = await userNames(rows.flatMap((r) => [r.d.ack_by, r.d.reviewed_by, r.d.cancelled_by]));
+  return rows.map((r) => ({
+    d: r.d,
+    universityName: r.universityName,
+    universityCode: r.universityCode,
+    raiser: r.raiser,
+    items: r.items.map((i) => omitDispatch(i)),
+    acks: [...r.acks.values()].map((a) => omitDispatch(a)),
+    receivers: r.receivers,
+    log: logs.filter((l) => l.dispatch_id === r.d.id).map((l) => omitDispatch(l)),
+    ackByName: r.d.ack_by ? names.get(r.d.ack_by) ?? null : null,
+    reviewedByName: r.d.reviewed_by ? names.get(r.d.reviewed_by) ?? null : null,
+    cancelledByName: r.d.cancelled_by ? names.get(r.d.cancelled_by) ?? null : null,
+    escalationNames: escalationNames(staffByUni[r.d.university_id]),
+  }));
+}
+
+function omitDispatch<T extends object>(x: T): T {
+  const copy = { ...x } as T & { dispatch_id?: string };
+  delete copy.dispatch_id;
+  return copy;
+}

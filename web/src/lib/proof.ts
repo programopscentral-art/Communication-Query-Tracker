@@ -17,11 +17,11 @@ export function saveEnabled(s: {
   return s.timeReached && s.proofCount >= 1;
 }
 
-/** Shrink a photo / screenshot in the browser: longest side ≤ 1600 px, JPEG 0.8 (~200–500 KB). */
-export async function compressImage(file: File): Promise<Blob> {
+/** Shrink a photo / screenshot in the browser: longest side ≤ 1600 px (Assets photos: 900), JPEG 0.8 (~200–500 KB). */
+export async function compressImage(file: File, longSide = LONG_SIDE): Promise<Blob> {
   if (!file.type.startsWith("image/")) throw new Error("Please choose an image (JPEG, PNG or WebP).");
   const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, LONG_SIDE / Math.max(bitmap.width, bitmap.height));
+  const scale = Math.min(1, longSide / Math.max(bitmap.width, bitmap.height));
   const w = Math.max(1, Math.round(bitmap.width * scale));
   const h = Math.max(1, Math.round(bitmap.height * scale));
   const canvas = document.createElement("canvas");

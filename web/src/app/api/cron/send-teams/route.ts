@@ -4,6 +4,7 @@ import { refuseCron } from "@/lib/cronAuth";
 import { postToTeams } from "@/lib/teams";
 import { loadTeamsSettings, runTeamsSender, describeTeamsRun, recordTeamsRun, supabaseTeamsStore } from "@/lib/teamsSender";
 import { scrub } from "@/lib/teamsCard";
+import { sendAssetCards, describeAssetRun } from "@/lib/assetSender";
 
 // Delivers due post reminders as Teams cards. Called every minute by Supabase
 // pg_cron — but only when Teams is on and something is due
@@ -20,8 +21,19 @@ async function handle(req: NextRequest) {
   try {
     const settings = await loadTeamsSettings(supabase);
     const r = await runTeamsSender(supabaseTeamsStore(supabase), settings, postToTeams);
-    const message = describeTeamsRun(r);
-    const ok = r.broken.length === 0 && r.tally.cardsFailed === 0;
+    // Assets (0074): its own step — a failure here never undoes or hides the post / report reminders above.
+    let assets = "";
+    let assetsOk = true;
+    try {
+      const a = await sendAssetCards(supabase, settings, postToTeams);
+      assets = describeAssetRun(a);
+      assetsOk = a.failed === 0;
+    } catch (e) {
+      assetsOk = false;
+      assets = `asset cards failed — ${scrub(e instanceof Error ? e.message : "error", 200)}`;
+    }
+    const message = describeTeamsRun(r) + (assets ? ` · Assets: ${assets}` : "");
+    const ok = r.broken.length === 0 && r.tally.cardsFailed === 0 && assetsOk;
     if (r.ran) await recordTeamsRun(supabase, ok, message);
     return NextResponse.json({ ok, ran: r.ran, quiet: !!r.quiet, tally: r.tally, message });
   } catch (e) {

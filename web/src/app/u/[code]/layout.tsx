@@ -46,6 +46,7 @@ export default async function UniversityLayout({
           { href: `/u/${code}/team`, label: "Team" },
           { href: `/u/${code}/reminders`, label: "My Reminders" },
           { href: `/u/${code}/events`, label: "Events" },
+          { href: `/u/${code}/assets`, label: "Assets" },
           { href: `/u/${code}/tickets`, label: "Tickets" },
         ]}
       />

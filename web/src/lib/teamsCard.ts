@@ -337,3 +337,78 @@ function buildSentBackCard(d: EventCardInput, m: ReturnType<typeof mentions>, ti
   }
   return message(body, [{ type: "Action.OpenUrl", title: "Open report", url: eventUrl(d.universityCode, d.eventId) }], m.entities);
 }
+
+// ── Assets (0074) ────────────────────────────────────────────────────────────
+export type AssetCardKind = "created" | "added" | "reminder" | "escalation" | "manual" | "sent_back" | "cancelled";
+
+export function assetUrl(universityCode: string, dispatchId: string): string {
+  return `${APP_URL}/u/${encodeURIComponent(universityCode)}/assets?d=${encodeURIComponent(dispatchId)}`;
+}
+
+export type AssetCardInput = {
+  kind: AssetCardKind;
+  code: string;
+  university: string;
+  universityCode: string;
+  dispatchId: string;
+  items: string; // "2 × Camera, 10 × Trophies"
+  courier: string;
+  trackingId: string | null;
+  expected: string; // "14 Dec 2026"
+  eventName: string | null;
+  receivers: string; // receivers' names (shown on the escalation card)
+  remarks?: string | null; // send-back remarks / cancel reason
+  tagged: CardPerson[];
+  notTagged: string[];
+};
+
+/** ONE card per dispatch per action / reminder step, @mentioning the people it is for. */
+export function buildAssetCard(d: AssetCardInput) {
+  const m = mentions(d.tagged);
+  const heading: Record<AssetCardKind, string> = {
+    created: `📦 ${d.code} is on its way to ${d.university}`,
+    added: `📦 You've been added to ${d.code} for ${d.university}`,
+    reminder: `⏰ Please confirm what arrived — ${d.code}`,
+    manual: `⏰ Please confirm what arrived — ${d.code}`,
+    escalation: `⚠️ ${d.code} not confirmed — 2 days past the expected date`,
+    sent_back: `↩️ ${d.code} sent back — please check and resubmit`,
+    cancelled: `🚫 ${d.code} cancelled`,
+  };
+  const ask: Record<AssetCardKind, string> = {
+    created: "these materials have been dispatched to you. When they arrive, confirm what came (with photos) on PingBoard → Assets.",
+    added: "you can now confirm this dispatch. When it arrives, confirm what came (with photos) on PingBoard → Assets.",
+    reminder: "please confirm what arrived for this dispatch (with photos) on PingBoard → Assets.",
+    manual: "please confirm what arrived for this dispatch (with photos) on PingBoard → Assets.",
+    escalation: `this dispatch still isn't confirmed${plainText(d.receivers) ? ` by ${plainText(d.receivers)}` : ""}. Please make sure it is confirmed on PingBoard → Assets.`,
+    sent_back: "the Student Engagement team sent your confirmation back. Please fix it as the remarks say and press Resubmit on PingBoard → Assets.",
+    cancelled: "this dispatch has been cancelled — nothing to confirm.",
+  };
+  const facts = [
+    { title: "Dispatch", value: d.code },
+    { title: "University", value: d.university },
+    { title: "Items", value: plainText(d.items) || "—" },
+    { title: "Courier", value: [plainText(d.courier), d.trackingId && `Tracking ID ${plainText(d.trackingId)}`].filter(Boolean).join(" · ") || "—" },
+    { title: "Expected", value: d.expected },
+    ...(d.eventName ? [{ title: "For event", value: plainText(d.eventName) }] : []),
+  ];
+  const body: unknown[] = [
+    { type: "TextBlock", text: heading[d.kind], weight: "Bolder", size: "Medium", wrap: true },
+    m.entities.length
+      ? { type: "TextBlock", text: `${m.text} ${ask[d.kind]}`, wrap: true }
+      : { type: "TextBlock", text: "No one could be tagged — please check the staff emails on the Staff page.", color: "Attention", wrap: true },
+    { type: "FactSet", facts },
+  ];
+  const remarks = plainText(d.remarks ?? "");
+  if (remarks) body.push({ type: "TextBlock", text: `${d.kind === "cancelled" ? "Reason" : "Remarks"}: ${remarks}`, wrap: true, spacing: "Small" });
+  if (d.kind === "manual") body.push({ type: "TextBlock", text: "Sent manually from PingBoard (Send reminder now).", isSubtle: true, size: "Small", wrap: true });
+  if (d.notTagged.length) {
+    body.push({
+      type: "TextBlock",
+      text: `Not tagged (no valid @${ALLOWED_DOMAIN} email on the Staff page): ${d.notTagged.map(cleanName).join(", ")}`,
+      isSubtle: true,
+      size: "Small",
+      wrap: true,
+    });
+  }
+  return message(body, d.kind === "cancelled" ? [] : [{ type: "Action.OpenUrl", title: "Open Assets", url: assetUrl(d.universityCode, d.dispatchId) }], m.entities);
+}
