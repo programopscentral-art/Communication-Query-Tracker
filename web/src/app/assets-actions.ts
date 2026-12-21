@@ -228,7 +228,7 @@ export async function replaceStudents(input: { id: string; file: string | null; 
   };
 }
 
-/** Given / Not given / Undo for one or more students (a ticked receiver, after the university confirmed).
+/** Given / Not given / Undo for one or more students (a ticked receiver, once the SE team approved — 0077).
  *  Returns the changed rows so the screen updates without reloading the whole list. */
 export async function markStudents(input: {
   id: string; ids: string[]; status: "given" | "not_given" | null; remarks?: string; bulk?: boolean;

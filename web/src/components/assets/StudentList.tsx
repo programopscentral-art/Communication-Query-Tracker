@@ -19,7 +19,7 @@ const STATUS_PILL: Record<string, [string, string]> = {
 
 /** The Students line of a dispatch (0076). Loads the list only when opened.
  *  canManage = full admin (upload / replace); isAdmin = admin screen or an admin on a board (watch only);
- *  canMark = a ticked receiver who isn't a full admin (marking also needs the university to have confirmed). */
+ *  canMark = a ticked receiver who isn't a full admin (marking also needs the SE team's approval — 0077). */
 export function StudentsSection({
   row, isAdmin, canManage, canMark, onToast,
 }: {
@@ -49,7 +49,7 @@ export function StudentsSection({
   const counts = students ? countsOf(students) : row.studentCounts;
   const hasList = !!counts?.total;
   const confirmed = hasConfirmed(d);
-  const marking = canMark && confirmed && d.status !== "cancelled";
+  const marking = canMark && d.status === "approved";
   const shownAll = useMemo(() => (students ? filterStudents(students, filter, q) : []), [students, filter, q]);
   const shown = shownAll.slice(0, limit);
   const shownUnmarked = shown.filter((s) => !s.status);
@@ -165,8 +165,12 @@ export function StudentsSection({
           {isAdmin && hasList && (
             <p className="mt-4 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 font-ui text-sm text-blue-900">The university team marks students. You can watch progress here.</p>
           )}
-          {!isAdmin && canMark && !confirmed && (
-            <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 font-ui text-sm text-amber-900">Confirm what arrived above first. Then you can mark students.</p>
+          {!isAdmin && canMark && d.status !== "approved" && (
+            <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 font-ui text-sm text-amber-900">
+              {d.status === "submitted"
+                ? "Waiting for the SE team to approve what arrived. Then you can mark students."
+                : "Confirm what arrived above first. Once the SE team approves it, you can mark students."}
+            </p>
           )}
 
           {hasList && students && (
