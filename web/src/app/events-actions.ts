@@ -22,6 +22,8 @@ export type EventFormState = { tone?: "error" | "success"; message?: string; at?
 
 const s = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 const orNull = (v: string) => (v ? v : null);
+import { beforeGoLive, goLiveEventMessage, loadGoLiveDate } from "@/lib/goLive";
+
 const err = (message: string): EventFormState => ({ tone: "error", message, at: Date.now() });
 const ok = (message: string): EventFormState => ({ tone: "success", message, at: Date.now() });
 
@@ -70,6 +72,10 @@ export async function createEvents(_prev: EventFormState, fd: FormData): Promise
   if (!title) return err("Give the event a title.");
   if (!isDate(date)) return err("Pick the event date.");
   if (end && (!isDate(end) || end < date)) return err("The end date must be on or after the start date.");
+  // A start date before go-live (0051) would be archived on arrival — hidden from every login, so the redirect
+  // below would 404. Same value the archive trigger reads (app_settings.go_live_date).
+  const goLive = await loadGoLiveDate(supabase);
+  if (beforeGoLive(date, goLive)) return err(goLiveEventMessage(goLive!));
   if (!description) return err("Write the event description.");
   // Hidden universities are left out of the picker; refuse them here too (concealed ones, 0060, aren't readable).
   const { data: pickable } = await supabase.from("universities").select("id").in("id", uniIds).eq("hidden", false);

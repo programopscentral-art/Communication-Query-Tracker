@@ -6,14 +6,16 @@ import { ReadOnlyNotice } from "@/components/ReadOnlyNotice";
 import { EventDetailsForm } from "@/components/events/EventForms";
 import { loadEventOptions } from "@/lib/eventOptions";
 import { loadPickerGroups } from "@/lib/universityGroups";
+import { loadGoLiveDate } from "@/lib/goLive";
 
 export default async function NewEvent() {
   const canEdit = isFullAdmin(await requireAdmin());
   const supabase = await createClient();
-  const [{ data: unis }, options, { data: batches }] = await Promise.all([
+  const [{ data: unis }, options, { data: batches }, goLive] = await Promise.all([
     supabase.from("universities").select("id, name").eq("hidden", false).order("name"), // Hidden universities (Admin → Lists, 0054) are left out of pickers.
     loadEventOptions(supabase),
     supabase.from("ref_batch").select("value").eq("hidden", false).order("sort_order").order("value"), // shared list (0035); hidden left out (0054)
+    loadGoLiveDate(supabase), // start dates before it are refused (0051 would archive the event on arrival)
   ]);
   const batchOptions = (batches ?? []).map((b) => ({ value: b.value as string, label: b.value as string }));
   const uniOpts = (unis ?? []).map((u) => ({ value: u.id as string, label: u.name as string }));
@@ -32,7 +34,7 @@ export default async function NewEvent() {
       </Reveal>
       <Reveal delay={0.06} className="mt-6">
         {canEdit ? (
-          <EventDetailsForm mode="create" universities={uniOpts} groups={groups} options={options} batchOptions={batchOptions} />
+          <EventDetailsForm mode="create" universities={uniOpts} groups={groups} options={options} batchOptions={batchOptions} goLive={goLive} />
         ) : (
           <ReadOnlyNotice what="create events" />
         )}

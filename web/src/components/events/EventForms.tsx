@@ -1,6 +1,8 @@
 "use client";
 
 import { useActionState, useEffect, useState, startTransition, type FormEvent } from "react";
+import { beforeGoLive, goLiveEventMessage } from "@/lib/goLive";
+import { Toast, useToast } from "@/components/assets/AssetBits";
 import {
   createEvents,
   updateEventDetails,
@@ -95,6 +97,7 @@ export function EventDetailsForm({
   groups,
   options,
   batchOptions,
+  goLive,
 }: {
   mode: "create" | "edit";
   event?: Vals & { id: string };
@@ -104,13 +107,35 @@ export function EventDetailsForm({
   batchOptions: Opt[];
   /** University groups for the create form (0069). */
   groups?: PickGroup[];
+  /** Go-live date (0051) — create refuses a start date before it (the event would be archived on arrival). */
+  goLive?: string | null;
 }) {
   const [state, action, pending] = useActionState<EventFormState, FormData>(
     mode === "create" ? createEvents : updateEventDetails,
     {},
   );
+  const { toast, show, clear } = useToast();
+  const [dateError, setDateError] = useState<string | null>(null);
+  const checkDate = (v: string) => (mode === "create" && goLive && beforeGoLive(v, goLive) ? goLiveEventMessage(goLive) : null);
+  // The server's refusal (e.g. a page opened before the go-live date changed) shows the same way: next to the date
+  // until the date is changed, and as a toast until closed (7 s).
+  const server = state.tone === "error" && state.message?.startsWith("Events dated before the go-live date") ? { at: state.at ?? 0, text: state.message } : null;
+  const [editedAt, setEditedAt] = useState(0);
+  const [toastClosedAt, setToastClosedAt] = useState(0);
+  const shownDateError = dateError ?? (server && server.at !== editedAt ? server.text : null);
+  const serverToast = server && server.at !== toastClosedAt ? { tone: "error" as const, text: server.text, n: server.at } : null;
+  useEffect(() => {
+    if (!server) return;
+    const id = setTimeout(() => setToastClosedAt(server.at), 7000);
+    return () => clearTimeout(id);
+  }, [server?.at]); // eslint-disable-line react-hooks/exhaustive-deps
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    const problem = checkDate(String(new FormData(e.currentTarget).get("event_date") ?? ""));
+    if (problem) { e.preventDefault(); setDateError(problem); show("error", problem); return; }
+    keepValues(action)(e);
+  };
   return (
-    <form onSubmit={keepValues(action)} className="card space-y-5 p-6 sm:p-8">
+    <form onSubmit={submit} className="card space-y-5 p-6 sm:p-8">
       {event && <input type="hidden" name="id" value={event.id} />}
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="sm:col-span-2">
@@ -140,7 +165,9 @@ export function EventDetailsForm({
           <BatchMultiSelect options={batchOptions} defaultValue={(event?.batches as unknown as string[] | null | undefined) ?? null} />
         </div>
         <Label f={{ label: mode === "create" ? "Event date *" : "Event date" }}>
-          <input type="date" name="event_date" required={mode === "create"} defaultValue={event?.event_date ?? ""} className="filter-input w-full" />
+          <input type="date" name="event_date" required={mode === "create"} defaultValue={event?.event_date ?? ""} className="filter-input w-full"
+            aria-invalid={!!shownDateError} onChange={(e) => { setDateError(checkDate(e.target.value)); setEditedAt(state.at ?? 0); }} />
+          {shownDateError && <span role="alert" className="mt-1 block font-ui text-xs text-danger">{shownDateError}</span>}
         </Label>
         <Label f={{ label: "End date", hint: "multi-day events" }}>
           <input type="date" name="event_end_date" defaultValue={event?.event_end_date ?? ""} className="filter-input w-full" />
@@ -186,6 +213,7 @@ export function EventDetailsForm({
           The report fields (registrations, participants, feedback, photos…) are filled by the university&apos;s staff.
         </p>
       )}
+      <Toast t={toast ?? serverToast} onClose={() => { clear(); if (server) setToastClosedAt(server.at); }} />
     </form>
   );
 }
