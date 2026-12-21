@@ -15,14 +15,13 @@ import { loadNudgeSettings } from "@/lib/eventNudges";
 import { periodLabel } from "@/lib/events";
 import { fmtIST } from "@/lib/format";
 import {
-  parseColFilters, hasDate, activeColumns, anyColFilter, matchesColFilters, colOptions, colFilterChips, colFilterPairs, fmtDateRange,
-} from "@/lib/eventColumnFilters";
-import { ColumnFilterHeading, ColumnFilterChips, ClearAllFilters } from "@/components/events/EventColumnFilters";
+  parseListFilters, anyListFilter, matchesListFilters, listFilterOptions, listFilterPairs, withAll, fmtOptDay, LF, LF_PARAMS,
+} from "@/lib/eventListFilters";
 
-// The toolbar keeps only the month picker; university / search / report status / Zoho dropdowns were replaced by the
-// column filters (cf_*). Old ?uni= / ?status= / ?q= / ?zoho= links are ignored.
+// Toolbar: the month + four dropdowns (Date, University, Event type, Conducted by · CMA — cf_*, lib/eventListFilters).
+// Old ?uni= / ?status= / ?q= / ?zoho= links are ignored.
 type SP = { month?: string; created?: string; deleted?: string; missing?: string }
-  & Record<string, string | string[] | undefined>; // + the column filters (cf_*, lib/eventColumnFilters)
+  & Record<string, string | string[] | undefined>; // + the dropdowns (cf_*)
 
 export default async function AdminEvents({ searchParams }: { searchParams: Promise<SP> }) {
   const me = await requireAdmin();
@@ -51,14 +50,12 @@ export default async function AdminEvents({ searchParams }: { searchParams: Prom
   const scopeOverdue = overdueRows.filter(inScope);
   const overdueTotal = scopeOverdue.reduce((n, r) => n + r.overdue, 0);
   const missingOnly = sp.missing === "1";
-  // Column filters on the event table. A date range may cross months, so it widens the list query to all months.
-  const cf = parseColFilters(sp);
-  const cfOn = activeColumns(cf);
-  const cfAny = anyColFilter(cf);
-  const cfKey = colFilterPairs(cf).map(([k, v]) => `${k}=${v}`).join("&");
+  const lf = parseListFilters(sp);
+  const lfAny = anyListFilter(lf);
+  const lfKey = listFilterPairs(lf).map(([k, v]) => `${k}=${v}`).join("&");
 
   const [events, quality, { data: nudges }] = await Promise.all([
-    listEvents(supabase, { month: hasDate(cf) ? "all" : month, missingOnly }),
+    listEvents(supabase, { month, missingOnly }),
     loadQuality(supabase),
     supabase
       .from("event_nudges")
@@ -67,18 +64,17 @@ export default async function AdminEvents({ searchParams }: { searchParams: Prom
       .limit(15),
   ]);
 
-  // Column filters: `events` = the rows before them (the panels' options and the "of N" count), `shown` = after.
-  const shown = events.filter((e) => matchesColFilters(e, cf));
-  const cfOptions = colOptions(events);
-  const chips = colFilterChips(cf, (code) => cfOptions.unis.find((u) => u.code === code)?.name ?? (unis ?? []).find((u) => u.code === code)?.name);
+  // Dropdowns: `events` = the month's rows (the options + counts and the "of N"), `shown` = after the dropdowns.
+  const shown = events.filter((e) => matchesListFilters(e, lf));
+  const lfOpts = listFilterOptions(events, month);
 
-  // Export link carries the current filters (incl. the column filters → it exports only the rows shown).
+  // Export link carries the month + dropdowns → it exports only the rows shown.
   const exportParams = new URLSearchParams(
     Object.entries({ month, missing: sp.missing }).filter(
       (e): e is [string, string] => typeof e[1] === "string" && !!e[1],
     ),
   );
-  for (const [k, v] of colFilterPairs(cf)) exportParams.append(k, v);
+  for (const [k, v] of listFilterPairs(lf)) exportParams.append(k, v);
   const exportQs = exportParams.toString();
 
   // per-university completion for the chosen month (only when not filtered to one university)
@@ -153,7 +149,15 @@ export default async function AdminEvents({ searchParams }: { searchParams: Prom
 
       {/* filters */}
       <Reveal delay={0.05} className="mt-6 flex flex-wrap items-center gap-3">
-        <ParamSelect param="month" label="Month" options={months} current={month} />
+        <ParamSelect param="month" label="Month" options={months} current={month} clear={LF_PARAMS} />
+        <ParamSelect param={LF.date} label="Date" current={lf.date} options={withAll("All dates", lfOpts.date, lf.date, (d) => fmtOptDay(d))} />
+        <ParamSelect param={LF.uni} label="University" current={lf.uni}
+          options={withAll("All universities", lfOpts.uni, lf.uni, (c) => (unis ?? []).find((u) => u.code === c)?.name ?? c)} />
+        <ParamSelect param={LF.type} label="Event type" current={lf.type} options={withAll("All types", lfOpts.type, lf.type)} />
+        <ParamSelect param={LF.by} label="Conducted by · CMA" current={lf.by} options={withAll("All", lfOpts.by, lf.by)} />
+        {lfAny && (
+          <Link href={`/admin/events?month=${month}${missingOnly ? "&missing=1" : ""}`} className="font-ui text-sm text-muted hover:text-ink">Clear filters</Link>
+        )}
         {missingOnly && (
           <Link href={`/admin/events?month=${month}`} className="font-ui text-sm text-muted hover:text-ink">Show all events</Link>
         )}
@@ -202,7 +206,7 @@ export default async function AdminEvents({ searchParams }: { searchParams: Prom
                     <tr key={r.id} className="hover:bg-canvas">
                       <td className="px-6 py-2.5 font-medium">
                         {r.code ? (
-                          <Link href={`/admin/events?month=${month}&cf_uni=${encodeURIComponent(r.code)}`} className="text-ink hover:text-accent">{r.name}</Link>
+                          <Link href={`/admin/events?month=${month}&${LF.uni}=${encodeURIComponent(r.code)}`} className="text-ink hover:text-accent">{r.name}</Link>
                         ) : (
                           <span className="text-danger">{r.name}</span>
                         )}
@@ -229,24 +233,23 @@ export default async function AdminEvents({ searchParams }: { searchParams: Prom
         <div className="card overflow-hidden">
           <div className="flex items-center justify-between border-b border-line px-6 py-4">
             <h2 className="font-ui text-sm font-semibold text-ink">
-              {missingOnly ? "Removed from the sheet" : "Events"} · {hasDate(cf) ? fmtDateRange(cf.from, cf.to) : scopeLabel}
+              {missingOnly ? "Removed from the sheet" : "Events"} · {scopeLabel}
             </h2>
             <span className="font-ui text-xs text-muted">
-              {cfAny ? `${shown.length} of ${events.length}` : events.length}{events.length === 1000 ? "+ (narrow the filters)" : ""}
+              {lfAny ? `${shown.length} of ${events.length}` : events.length}{events.length === 1000 ? "+ (narrow the filters)" : ""}
             </span>
           </div>
-          <ColumnFilterChips chips={chips} />
-          {/* keyed by the column filters: a filter change clears the ticks, so Select all / Loaded to Zoho only ever cover the rows shown */}
-          {canEdit && shown.length > 0 && <BulkZohoBar key={cfKey} />}
+          {/* keyed by the dropdowns: a filter change clears the ticks, so Select all / Loaded to Zoho only ever cover the rows shown */}
+          {canEdit && shown.length > 0 && <BulkZohoBar key={lfKey} />}
           <div className="overflow-x-auto">
-            <table key={cfKey} className="w-full min-w-[760px] text-sm">
+            <table key={lfKey} className="w-full min-w-[760px] text-sm">
               <thead className="bg-canvas text-left font-ui text-xs uppercase tracking-wider text-muted">
                 <tr>
                   {canEdit && <th className="w-10 pl-6 pr-0 py-3"><span className="sr-only">Select</span></th>}
-                  <th className={`${canEdit ? "pl-3" : "pl-6"} pr-4 py-3`}><ColumnFilterHeading column="date" label="Date" active={cfOn.date} options={cfOptions} /></th>
-                  <th className="px-4 py-3"><ColumnFilterHeading column="uni" label="University" active={cfOn.uni} options={cfOptions} /></th>
-                  <th className="px-4 py-3"><ColumnFilterHeading column="event" label="Event" active={cfOn.event} options={cfOptions} /></th>
-                  <th className="px-4 py-3"><ColumnFilterHeading column="by" label="Conducted by · CMA" active={cfOn.by} options={cfOptions} /></th>
+                  <th className={`${canEdit ? "pl-3" : "pl-6"} pr-4 py-3`}>Date</th>
+                  <th className="px-4 py-3">University</th>
+                  <th className="px-4 py-3">Event</th>
+                  <th className="px-4 py-3">Conducted by · CMA</th>
                   <th className="px-4 py-3">Report</th>
                   <th className="px-4 py-3">Zoho</th>
                   <th className="px-6 py-3"></th>
@@ -291,7 +294,11 @@ export default async function AdminEvents({ searchParams }: { searchParams: Prom
                 {shown.length === 0 && (
                   <tr><td colSpan={canEdit ? 8 : 7} className="px-6 py-12 text-center text-muted">
                     No events match these filters.
-                    {cfAny && <div><ClearAllFilters button /></div>}
+                    {lfAny && (
+                      <div className="mt-3">
+                        <Link href={`/admin/events?month=${month}${missingOnly ? "&missing=1" : ""}`} className="font-ui text-sm font-semibold text-accent hover:underline">Clear filters</Link>
+                      </div>
+                    )}
                   </td></tr>
                 )}
               </tbody>

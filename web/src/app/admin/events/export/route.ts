@@ -5,7 +5,7 @@ import { applyEventFilters } from "@/lib/eventQueries";
 import { fmtEventDate, periodLabel, reportStatus, REPORT_STATUS_LABEL, REPORT_TOTAL, SUBMIT_REPORT_TOTAL, type ReportRow } from "@/lib/events";
 import { fmtIST } from "@/lib/format";
 import { ALL_BATCHES } from "@/lib/batches";
-import { parseColFilters, hasDate, matchesColFilters, fmtDateRange, type FilterableEvent } from "@/lib/eventColumnFilters";
+import { parseListFilters, matchesListFilters, type FilterableEvent } from "@/lib/eventListFilters";
 
 // Export the Event Reports list (current filters) as Excel or CSV — same column
 // layout as the Event Reports sheet, plus report status and a PingBoard link.
@@ -96,13 +96,12 @@ export async function GET(req: Request) {
   const format = sp.get("format") === "csv" ? "csv" : "xlsx";
   const supabase = await createClient();
 
-  // Column filters on the Events table (cf_*): the export holds exactly the rows shown. A date range may cross
-  // months, so it widens the query to all months (as the page does).
-  const cf = parseColFilters(sp);
+  // The Events page dropdowns (cf_*): the export holds exactly the rows shown.
+  const lf = parseListFilters(sp);
   const filters = {
-    month: hasDate(cf) ? "all" : sp.get("month") || "all",
+    month: sp.get("month") || "all",
     missingOnly: sp.get("missing") === "1",
-  }; // + the column filters below (the toolbar has only the month; old uni / status / q / zoho params are ignored)
+  }; // + the dropdowns below (old uni / status / q / zoho params are ignored)
 
   // page through everything (no 1000-row cap)
   const rows: Row[] = [];
@@ -121,7 +120,7 @@ export async function GET(req: Request) {
     rows.push(...((data ?? []) as unknown as Row[]));
     if (!data || data.length < 1000) break;
   }
-  rows.splice(0, rows.length, ...rows.filter((r) => matchesColFilters(r as unknown as FilterableEvent, cf)));
+  rows.splice(0, rows.length, ...rows.filter((r) => matchesListFilters(r as unknown as FilterableEvent, lf)));
 
   const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? url.origin).replace(/\/$/, "");
   // Who submitted / reviewed each report (names of the people, read once).
@@ -132,7 +131,7 @@ export async function GET(req: Request) {
     for (const u of data ?? []) names.set(u.id as string, (u.full_name as string | null) ?? (u.email as string | null) ?? "");
   }
   const table = [COLUMNS.map((c) => c.header), ...rows.map((r) => COLUMNS.map((c) => c.get(r, appUrl, names)))];
-  const stamp = [hasDate(cf) ? fmtDateRange(cf.from, cf.to).replace(/[^\w]+/g, "-") : filters.month === "all" ? "all-months" : filters.month]
+  const stamp = [filters.month === "all" ? "all-months" : filters.month]
     .filter(Boolean)
     .join("_");
   const filename = `pingboard-events_${stamp}.${format}`;
