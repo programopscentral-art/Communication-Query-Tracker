@@ -147,30 +147,6 @@ export default async function AdminEvents({ searchParams }: { searchParams: Prom
         </div>
       </Reveal>
 
-      {/* filters */}
-      <Reveal delay={0.05} className="mt-6 flex flex-wrap items-center gap-3">
-        <ParamSelect param="month" label="Month" options={months} current={month} clear={LF_PARAMS} />
-        <ParamSelect param={LF.date} label="Date" current={lf.date} options={withAll("All dates", lfOpts.date, lf.date, (d) => fmtOptDay(d))} />
-        <ParamSelect param={LF.uni} label="University" current={lf.uni}
-          options={withAll("All universities", lfOpts.uni, lf.uni, (c) => (unis ?? []).find((u) => u.code === c)?.name ?? c)} />
-        <ParamSelect param={LF.type} label="Event type" current={lf.type} options={withAll("All types", lfOpts.type, lf.type)} />
-        <ParamSelect param={LF.by} label="Conducted by · CMA" current={lf.by} options={withAll("All", lfOpts.by, lf.by)} />
-        {lfAny && (
-          <Link href={`/admin/events?month=${month}${missingOnly ? "&missing=1" : ""}`} className="font-ui text-sm text-muted hover:text-ink">Clear filters</Link>
-        )}
-        {missingOnly && (
-          <Link href={`/admin/events?month=${month}`} className="font-ui text-sm text-muted hover:text-ink">Show all events</Link>
-        )}
-        <div className="ml-auto flex items-center gap-2">
-          <a href={`/admin/events/export?${exportQs}&format=xlsx`} className="rounded-full border border-line px-3.5 py-2 font-ui text-xs font-semibold text-ink hover:border-accent hover:text-accent">
-            ⬇ Excel
-          </a>
-          <a href={`/admin/events/export?${exportQs}&format=csv`} className="rounded-full border border-line px-3.5 py-2 font-ui text-xs font-semibold text-ink hover:border-accent hover:text-accent">
-            ⬇ CSV
-          </a>
-        </div>
-      </Reveal>
-
       {/* stats */}
       <RevealGroup className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <StatCard label={`Events · ${scopeLabel}`} value={t.total} tone="ink" />
@@ -183,12 +159,17 @@ export default async function AdminEvents({ searchParams }: { searchParams: Prom
 
       {/* per-university completion */}
       {uniRows.length > 0 && (
-        <Reveal delay={0.08} className="mt-8">
-          <div className="card overflow-hidden">
-            <div className="border-b border-line px-6 py-4">
+        <Reveal delay={0.08} className="mt-6">
+          <details className="card group overflow-hidden">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-6 py-4 hover:bg-canvas [&::-webkit-details-marker]:hidden">
               <h2 className="font-ui text-sm font-semibold text-ink">Report completion by university · {scopeLabel}</h2>
-            </div>
-            <div className="overflow-x-auto">
+              <span className="flex items-center gap-2 font-ui text-xs text-muted">
+                <span className="group-open:hidden">Show {uniRows.length}</span>
+                <span className="hidden group-open:inline">Hide</span>
+                <span aria-hidden className="transition-transform group-open:rotate-180">▾</span>
+              </span>
+            </summary>
+            <div className="overflow-x-auto border-t border-line">
               <table className="w-full min-w-[680px] text-sm">
                 <thead className="bg-canvas text-left font-ui text-xs uppercase tracking-wider text-muted">
                   <tr>
@@ -224,12 +205,37 @@ export default async function AdminEvents({ searchParams }: { searchParams: Prom
                 </tbody>
               </table>
             </div>
-          </div>
+          </details>
         </Reveal>
       )}
 
+      {/* filters */}
+      <Reveal delay={0.1} className="mt-8 flex flex-wrap items-center gap-3">
+        <ParamSelect param="month" label="Month" options={months} current={month} clear={LF_PARAMS} />
+        <ParamSelect param={LF.date} label="Date" current={lf.date} options={withAll("All dates", lfOpts.date, lf.date, (d) => fmtOptDay(d))} />
+        <ParamSelect param={LF.uni} label="University" current={lf.uni}
+          options={withAll("All universities", lfOpts.uni, lf.uni, (c) => (unis ?? []).find((u) => u.code === c)?.name ?? c)} />
+        <ParamSelect param={LF.type} label="Event type" current={lf.type} options={withAll("All types", lfOpts.type, lf.type)} />
+        <ParamSelect param={LF.by} label="Conducted by · CMA" current={lf.by} options={withAll("All", lfOpts.by, lf.by)} />
+        {lfAny && (
+          <Link href={`/admin/events?month=${month}${missingOnly ? "&missing=1" : ""}`} className="font-ui text-sm text-muted hover:text-ink">Clear filters</Link>
+        )}
+        {missingOnly && (
+          <Link href={`/admin/events?month=${month}`} className="font-ui text-sm text-muted hover:text-ink">Show all events</Link>
+        )}
+        <div className="ml-auto flex items-center gap-2">
+          <a href={`/admin/events/export?${exportQs}&format=xlsx`} className="rounded-full border border-line px-3.5 py-2 font-ui text-xs font-semibold text-ink hover:border-accent hover:text-accent">
+            ⬇ Excel
+          </a>
+          <a href={`/admin/events/export?${exportQs}&format=csv`} className="rounded-full border border-line px-3.5 py-2 font-ui text-xs font-semibold text-ink hover:border-accent hover:text-accent">
+            ⬇ CSV
+          </a>
+        </div>
+      </Reveal>
+
+
       {/* event list */}
-      <Reveal delay={0.1} className="mt-8">
+      <Reveal delay={0.12} className="mt-3">
         <div className="card overflow-hidden">
           <div className="flex items-center justify-between border-b border-line px-6 py-4">
             <h2 className="font-ui text-sm font-semibold text-ink">
