@@ -7,8 +7,9 @@ import {
   ACK_FILTER_LABEL, STAT_CARDS, dueDate, escalationDate, fmtDay, hourLabel, inStat, isWaiting, itemsSummary, matchesFilters, missingLines, shownStatus, istToday, type AckFilter, type AssetTiming, type Filters, type Receiver, type StatFilter,
 } from "@/lib/assets";
 import {
-  DispatchFacts, ItemsList, Label, LogList, Photos, StatusPill, Toast, fmtStamp, useToast, type RowDTO,
+  DispatchFacts, HistorySection, ItemsSection, Label, Photos, StatusPill, Toast, fmtStamp, useToast, type RowDTO,
 } from "./AssetBits";
+import { StudentsSection } from "./StudentList";
 import { DispatchForm, blankForm, emptyLine, type FormInit } from "./DispatchForm";
 
 const TONE: Record<string, string> = {
@@ -75,6 +76,8 @@ export function AdminAssets({
       courier: d.courier, tracking_id: d.tracking_id ?? "", tracking_url: d.tracking_url ?? "", expected_delivery: d.expected_delivery,
       note: d.note ?? "", packed_photos: d.packed_photos.map(photo), receipt_photos: d.receipt_photos.map(photo),
       receivers: r.receivers.map((x) => x.boa_id),
+      noStudents: d.no_students,
+      existingList: r.studentCounts?.total ? { count: r.studentCounts.total, file: d.student_list_file } : null,
       items: r.items.map((i) => ({ name: i.name, category: i.category, asset_tag: i.asset_tag ?? "", serial: i.serial ?? "", qty: String(i.qty), condition: i.condition, remarks: i.remarks ?? "" })),
     };
   }
@@ -182,6 +185,14 @@ export function AdminAssets({
                       <td className="px-4 py-3">
                         <StatusPill s={s} />
                         {isWaiting(r.d) && <p className="mt-1 font-ui text-xs text-muted">Due {fmtDay(dueDate(r.d, timing))}</p>}
+                        {!!r.studentCounts?.total && r.d.status !== "cancelled" && (
+                          <div className="mt-1.5 w-28">
+                            <p className="font-ui text-xs text-muted">Students {r.studentCounts.given.toLocaleString("en-IN")}/{r.studentCounts.total.toLocaleString("en-IN")}</p>
+                            <div className="mt-1 h-1 overflow-hidden rounded-full bg-line-soft">
+                              <div className="h-full rounded-full bg-success" style={{ width: `${Math.round((r.studentCounts.given / r.studentCounts.total) * 100)}%` }} />
+                            </div>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );
@@ -307,16 +318,6 @@ function Detail({
         </p>
       )}
 
-      <div className="mt-5"><Label>Items</Label><ItemsList row={r} urls={urls} /></div>
-
-      {d.ack_at && (
-        <div className="mt-2 rounded-xl border border-line bg-canvas px-4 py-3">
-          <Label>POC remarks</Label>
-          <p className="mt-0.5 whitespace-pre-line font-ui text-sm text-ink">{d.ack_note}</p>
-          <p className="mt-1 font-ui text-xs text-muted">Submitted by {r.ackByName ?? "—"} · {fmtStamp(d.ack_at)}</p>
-        </div>
-      )}
-
       {d.status === "submitted" && (
         <div className="mt-4 rounded-2xl border border-blue-200 bg-blue-50 p-4">
           <p className="font-ui text-sm font-semibold text-blue-900">Awaiting approval</p>
@@ -337,16 +338,15 @@ function Detail({
           ) : <p className="mt-1 font-ui text-xs text-blue-900">A full admin approves or sends it back.</p>}
         </div>
       )}
-      {d.status === "approved" && (
-        <p className="mt-4 rounded-xl border border-green-200 bg-green-50 px-4 py-3 font-ui text-sm text-green-900">
-          Approved by {r.reviewedByName ?? "—"} on {fmtStamp(d.reviewed_at)}{d.review_remark ? `: ${d.review_remark}` : "."}
-        </p>
-      )}
       {hasMissing && canEdit && (
         <button type="button" onClick={onMissing} className="mt-3 rounded-full bg-accent px-4 py-2 font-ui text-xs font-semibold text-white hover:bg-accent-2">New dispatch for missing items</button>
       )}
 
-      {r.log.length > 0 && <div className="mt-6"><Label>History</Label><div className="mt-2"><LogList log={r.log} /></div></div>}
+      <div className="mt-6">
+        <ItemsSection row={r} urls={urls} defaultOpen={d.status === "submitted"} />
+        <StudentsSection row={r} isAdmin canManage={canEdit} canMark={false} onToast={onToast} />
+        <HistorySection row={r} />
+      </div>
     </div>
   );
 }

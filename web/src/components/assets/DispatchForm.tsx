@@ -1,12 +1,13 @@
 "use client";
 
-import { useMemo, useRef, useState, useTransition } from "react";
-import { saveDispatch } from "@/app/assets-actions";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { getStudents, saveDispatch } from "@/app/assets-actions";
+import { parsedSummary, type ParsedList, type StudentIn } from "@/lib/studentCsv";
 import {
   CONDITIONS, days, formProblem, hourLabel, isBlankLine, isPoc, istToday, slotOf, sortReceivers, splitLine,
   type AssetTiming, type Condition, type ItemLine, type Receiver,
 } from "@/lib/assets";
-import { Label, PhotoPicker, type PickedPhoto } from "./AssetBits";
+import { CsvButton, Label, PhotoPicker, downloadTemplate, pillBtn, type PickedPhoto } from "./AssetBits";
 
 export type FormInit = {
   id?: string;
@@ -24,12 +25,16 @@ export type FormInit = {
   receipt_photos: PickedPhoto[];
   receivers: string[];
   items: Omit<ItemLine, "key">[];
+  /** 0076: "No students for this dispatch", and the list already attached (edit). */
+  noStudents: boolean;
+  existingList: { count: number; file: string | null } | null;
 };
 
 export const emptyLine = (): Omit<ItemLine, "key"> => ({ name: "", category: "", asset_tag: "", serial: "", qty: "1", condition: "New", remarks: "" });
 export const blankForm = (): FormInit => ({
   university_id: "", event_name: "", origin: "Hyderabad", dispatch_date: istToday(), courier: "", tracking_id: "", tracking_url: "",
   expected_delivery: "", note: "", packed_photos: [], receipt_photos: [], receivers: [], items: [emptyLine()],
+  noStudents: false, existingList: null,
 });
 
 let keySeq = 0;
@@ -52,6 +57,23 @@ export function DispatchForm({
   const [f, setF] = useState(() => ({ ...init, items: init.items.map((i) => ({ ...i, key: newKey() })) }));
   const [pending, start] = useTransition();
   const top = useRef<HTMLDivElement>(null);
+  // Students (0076): a new upload, or the list already attached (edit) until it's removed / replaced.
+  const [upload, setUpload] = useState<{ p: ParsedList; file: string } | null>(null);
+  const [existing, setExisting] = useState(init.existingList);
+  const [existingRows, setExistingRows] = useState<StudentIn[] | null>(null);
+  const [noStudents, setNoStudents] = useState(init.noStudents);
+  const [tried, setTried] = useState(false);
+  const hasStudents = !!upload || !!existing;
+  const listChanged = !!upload || (!!init.existingList && !existing);
+  const studentsBad = tried && !hasStudents && !noStudents;
+  useEffect(() => {
+    if (!init.id || !init.existingList) return;
+    let alive = true;
+    getStudents(init.id).then((r) => {
+      if (alive && r.ok) setExistingRows(r.students.slice(0, 3).map((x) => ({ student_id: x.student_id, name: x.name, batch: x.batch ?? "" })));
+    });
+    return () => { alive = false; };
+  }, [init.id, init.existingList]);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
   const staff = useMemo(() => sortReceivers(staffByUni[f.university_id] ?? []), [staffByUni, f.university_id]);
   // On edit, someone ticked earlier who is no longer active staff there is still shown (so they can be unticked).
@@ -64,7 +86,8 @@ export function DispatchForm({
   const setLine = (key: string, patch: Partial<ItemLine>) => set("items", f.items.map((l) => (l.key === key ? { ...l, ...patch } : l)));
 
   function submit() {
-    const problem = formProblem(f);
+    setTried(true);
+    const problem = formProblem({ ...f, hasStudents, noStudents });
     if (problem) return onError(problem);
     start(async () => {
       const r = await saveDispatch({
@@ -73,6 +96,8 @@ export function DispatchForm({
         tracking_id: f.tracking_id, tracking_url: f.tracking_url, expected_delivery: f.expected_delivery, note: f.note,
         packed_photos: f.packed_photos.map((p) => p.path), receipt_photos: f.receipt_photos.map((p) => p.path), receivers: f.receivers,
         items: f.items.filter((l) => !isBlankLine(l)).map((l) => ({ name: l.name, category: l.category, asset_tag: l.asset_tag, serial: l.serial, qty: l.qty, condition: l.condition, remarks: l.remarks })),
+        no_students: noStudents && !hasStudents,
+        ...(listChanged ? { students: upload ? upload.p.students : [], student_file: upload?.file ?? null } : {}),
       });
       if (r.ok) onSaved(r.message, r.id);
       else onError(r.error);
@@ -180,6 +205,17 @@ export function DispatchForm({
             className="mt-3 rounded-full border border-line px-3.5 py-2 font-ui text-xs font-semibold text-ink hover:border-accent hover:text-accent">+ Add product</button>
         </div>
 
+        <div className="sm:col-span-2">
+          <Label>Students who receive these items</Label>
+          <StudentsBox
+            upload={upload} existing={existing} existingRows={existingRows} noStudents={noStudents} bad={studentsBad}
+            linkedTo={linkedText(universities.find((u) => u.id === f.university_id)?.name, f.event_name)}
+            onUpload={(p, file) => { setUpload({ p, file }); setNoStudents(false); }}
+            onRemove={() => { setUpload(null); setExisting(null); }}
+            onNoStudents={setNoStudents}
+            onError={onError} />
+        </div>
+
         <PhotoPicker scope="se" label="Courier receipt photo (optional, up to 3)" value={f.receipt_photos} onChange={(v) => set("receipt_photos", v)} />
         <PhotoPicker scope="se" label="Packed box photo (optional, up to 3)" value={f.packed_photos} onChange={(v) => set("packed_photos", v)} />
         <div className="sm:col-span-2">
@@ -207,5 +243,68 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
       <Label>{label}</Label>
       <div className="mt-1">{children}</div>
     </label>
+  );
+}
+
+function linkedText(university: string | undefined, event: string): string {
+  const parts = [university || "the university", event.trim()].filter(Boolean);
+  return `Linked to ${parts.join(", ")} and every product above.`;
+}
+
+function StudentsBox({
+  upload, existing, existingRows, noStudents, bad, linkedTo, onUpload, onRemove, onNoStudents, onError,
+}: {
+  upload: { p: ParsedList; file: string } | null;
+  existing: { count: number; file: string | null } | null;
+  existingRows: StudentIn[] | null;
+  noStudents: boolean;
+  bad: boolean;
+  linkedTo: string;
+  onUpload: (p: ParsedList, file: string) => void;
+  onRemove: () => void;
+  onNoStudents: (v: boolean) => void;
+  onError: (m: string) => void;
+}) {
+  const rows = upload ? upload.p.students.slice(0, 3) : existingRows ?? [];
+  const total = upload ? upload.p.students.length : existing?.count ?? 0;
+  if (upload || existing) {
+    const line = upload ? parsedSummary(upload.p, upload.file)
+      : `${existing!.count.toLocaleString("en-IN")} student${existing!.count === 1 ? "" : "s"}${existing!.file ? ` from ${existing!.file}` : ""}`;
+    return (
+      <div className="mt-1.5 rounded-2xl border border-green-200 bg-green-50 p-4">
+        <p className="font-ui text-sm text-green-900"><span className="font-semibold">{line}.</span> {linkedTo}</p>
+        {rows.length > 0 && (
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full min-w-[420px] font-ui text-sm">
+              <thead className="text-left text-[10px] uppercase tracking-wider text-green-900/70">
+                <tr><th className="py-1 pr-3">Student ID</th><th className="py-1 pr-3">Name</th><th className="py-1">Batch</th></tr>
+              </thead>
+              <tbody className="text-green-950">
+                {rows.map((x) => <tr key={x.student_id}><td className="py-1 pr-3">{x.student_id}</td><td className="py-1 pr-3">{x.name}</td><td className="py-1">{x.batch || "—"}</td></tr>)}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {total > rows.length && rows.length > 0 && <p className="mt-1 font-ui text-xs text-green-900/80">…and {(total - rows.length).toLocaleString("en-IN")} more</p>}
+        <div className="mt-3 flex flex-wrap gap-2">
+          <CsvButton label="Replace CSV" onParsed={onUpload} onError={onError} />
+          <button type="button" onClick={onRemove} className="rounded-full border border-red-200 bg-white px-3.5 py-2 font-ui text-xs font-semibold text-danger hover:bg-red-50">Remove</button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className={`mt-1.5 rounded-2xl border bg-canvas p-4 ${bad ? "border-red-400 ring-2 ring-red-200" : "border-line"}`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <CsvButton label="Upload student CSV" primary onParsed={onUpload} onError={onError} />
+        <button type="button" className={pillBtn} onClick={downloadTemplate}>CSV template</button>
+        <span className="font-ui text-xs text-muted">Columns: Name, Student ID, Batch</span>
+      </div>
+      <label className="mt-3 flex cursor-pointer items-center gap-2 font-ui text-sm text-ink">
+        <input type="checkbox" className="accent-[#ff7300]" checked={noStudents} onChange={(e) => onNoStudents(e.target.checked)} />
+        No students for this dispatch (e.g. cameras that come back)
+      </label>
+      {bad && <p className="mt-2 font-ui text-xs text-danger">Upload the student CSV, or tick &ldquo;No students for this dispatch&rdquo;.</p>}
+    </div>
   );
 }

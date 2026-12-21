@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { compressImage } from "@/lib/proof";
+import { TEMPLATE_CSV, TEMPLATE_NAME, parseStudentCsv, type ParsedList, type StudentCounts } from "@/lib/studentCsv";
 import {
-  STATUS_LABEL, STATUS_STYLE, OUTCOME_LABEL, fmtDay, itemMeta, shortBy, slotOf,
+  STATUS_LABEL, STATUS_STYLE, OUTCOME_LABEL, fmtDay, hasConfirmed, itemMeta, itemsLine, shortBy, slotOf,
   type AssetAck, type AssetItem, type Receiver, type ShownStatus,
 } from "@/lib/assets";
 
@@ -20,6 +21,9 @@ export type RowDTO = {
   ackByName: string | null;
   reviewedByName: string | null;
   cancelledByName: string | null;
+  /** 0076: who uploaded the student list, and the counts (null = no list). */
+  studentListByName: string | null;
+  studentCounts: StudentCounts | null;
   /** The university's active PM and COS (named in the "Waiting for…" box; tagged on the escalation). */
   escalationNames: string;
 };
@@ -247,6 +251,113 @@ export function PhotoPicker({
       </div>
       {error && <p className="mt-1 font-ui text-xs text-danger">{error}</p>}
     </div>
+  );
+}
+
+// ── Collapsible lines (0076: Items / Students / History) ─────────────────────
+// Open / closed is remembered per dispatch and line while the page is open (a module-level store, so marking a
+// student or a refresh never collapses a line).
+const openStore = new Map<string, boolean>();
+export function useOpen(key: string, dflt: boolean): [boolean, (v: boolean) => void] {
+  const [open, setOpen] = useState(() => openStore.get(key) ?? dflt);
+  return [open, (v: boolean) => { openStore.set(key, v); setOpen(v); }];
+}
+
+export function Section({
+  title, summary, extra, open, onToggle, children,
+}: {
+  title: string; summary?: string; extra?: React.ReactNode; open: boolean; onToggle: (v: boolean) => void; children: React.ReactNode;
+}) {
+  return (
+    <div className="mt-4 border-t border-line pt-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <button type="button" aria-expanded={open} onClick={() => onToggle(!open)} className="group flex min-w-0 items-center gap-2 text-left">
+          <span aria-hidden className={`font-ui text-xs text-muted transition-transform group-hover:text-accent ${open ? "rotate-90" : ""}`}>▸</span>
+          <span className="font-ui text-[10px] font-semibold uppercase tracking-wider text-muted group-hover:text-ink">{title}</span>
+          {summary && <span className="font-ui text-xs text-ink">({summary})</span>}
+        </button>
+        {extra}
+      </div>
+      {open && <div className="mt-3">{children}</div>}
+    </div>
+  );
+}
+
+// ── Student CSV (0076) ───────────────────────────────────────────────────────
+export function downloadTemplate() {
+  const url = URL.createObjectURL(new Blob([TEMPLATE_CSV], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = TEMPLATE_NAME;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export const pillBtn = "rounded-full border border-line bg-white px-3.5 py-2 font-ui text-xs font-semibold text-ink hover:border-accent hover:text-accent disabled:opacity-60";
+
+/** A pill button that opens a CSV, reads it in the browser and hands back the parsed list (or the error). */
+export function CsvButton({
+  label, onParsed, onError, disabled, primary,
+}: {
+  label: string; onParsed: (p: ParsedList, file: string) => void; onError: (m: string) => void; disabled?: boolean; primary?: boolean;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  async function pick(file: File | undefined) {
+    if (input.current) input.current.value = "";
+    if (!file) return;
+    let text: string;
+    try { text = await file.text(); } catch { return onError("Couldn't read that file. Please try again."); }
+    const r = parseStudentCsv(text);
+    if ("error" in r) onError(r.error);
+    else onParsed(r, file.name);
+  }
+  return (
+    <label className={`cursor-pointer ${primary ? "rounded-full bg-accent px-3.5 py-2 font-ui text-xs font-semibold text-white hover:bg-accent-2" : pillBtn} ${disabled ? "pointer-events-none opacity-60" : ""}`}>
+      {label}
+      <input ref={input} type="file" accept=".csv,text/csv" className="sr-only" disabled={disabled} onChange={(e) => pick(e.target.files?.[0])} />
+    </label>
+  );
+}
+
+/** Items line (0076): summary, approved pill, and inside the items, approval remarks, who submitted + POC remarks. */
+export function ItemsSection({ row, urls, defaultOpen, remarksLabel = "POC remarks" }: { row: RowDTO; urls: Record<string, string>; defaultOpen: boolean; remarksLabel?: string }) {
+  const d = row.d;
+  const [open, setOpen] = useOpen(`${d.id}:items`, defaultOpen);
+  const acks = new Map(row.acks.map((a) => [a.item_id, a]));
+  return (
+    <Section title="Items" summary={itemsLine(row.items, acks, hasConfirmed(d))} open={open} onToggle={setOpen}
+      extra={d.status === "approved" ? (
+        <span className="whitespace-nowrap rounded-full bg-green-100 px-2.5 py-0.5 font-ui text-xs font-semibold text-green-800">
+          ✓ Approved by {row.reviewedByName ?? "—"} · {fmtStamp(d.reviewed_at)}
+        </span>
+      ) : undefined}>
+      <ItemsList row={row} urls={urls} />
+      {d.ack_at && (
+        <div className="mt-2 rounded-xl border border-line bg-canvas px-4 py-3">
+          <Label>{remarksLabel}</Label>
+          <p className="mt-0.5 whitespace-pre-line font-ui text-sm text-ink">{d.ack_note}</p>
+          <p className="mt-1 font-ui text-xs text-muted">Submitted by {row.ackByName ?? "—"} · {fmtStamp(d.ack_at)}</p>
+        </div>
+      )}
+      {d.status === "approved" && d.review_remark && (
+        <div className="mt-2 rounded-xl border border-green-200 bg-green-50 px-4 py-3">
+          <Label>Approval remarks</Label>
+          <p className="mt-0.5 whitespace-pre-line font-ui text-sm text-green-900">{d.review_remark}</p>
+        </div>
+      )}
+    </Section>
+  );
+}
+
+export function HistorySection({ row }: { row: RowDTO }) {
+  const [open, setOpen] = useOpen(`${row.d.id}:history`, false);
+  if (!row.log.length) return null;
+  return (
+    <Section title="History" summary={String(row.log.length)} open={open} onToggle={setOpen}>
+      <LogList log={row.log} />
+    </Section>
   );
 }
 

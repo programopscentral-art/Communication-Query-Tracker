@@ -24,6 +24,8 @@ export type Dispatch = {
   ack_note: string | null; ack_by: string | null; ack_at: string | null; review_remark: string | null; reviewed_by: string | null;
   reviewed_at: string | null; cancel_reason: string | null; cancelled_by: string | null; cancelled_at: string | null;
   created_at: string; updated_at: string;
+  /** 0076: "No students for this dispatch", and the attached student list's file / uploader / time. */
+  no_students: boolean; student_list_file: string | null; student_list_by: string | null; student_list_at: string | null;
 };
 
 export const STATUS_LABEL: Record<ShownStatus, string> = {
@@ -206,9 +208,13 @@ export function splitLine(l: ItemLine, newKey: () => string): ItemLine[] {
   }));
 }
 
-/** The first problem with a dispatch form, in the order the spec lists them (null = ok). */
+export const STUDENTS_NEEDED = 'Upload the student CSV, or tick "No students for this dispatch".';
+
+/** The first problem with a dispatch form, in the order the spec lists them (null = ok). Last: a student list or
+ *  "No students for this dispatch" (0076). */
 export function formProblem(f: {
   university_id: string; receivers: string[]; courier: string; expected_delivery: string; dispatch_date: string; items: ItemLine[];
+  hasStudents: boolean; noStudents: boolean;
 }): string | null {
   if (!f.university_id) return "Choose the university.";
   if (!f.receivers.length) return "Tick at least one person to receive it.";
@@ -223,8 +229,21 @@ export function formProblem(f: {
     const q = Number(l.qty);
     if (!Number.isInteger(q) || q < 1) return `Quantity for ${l.name.trim()} must be 1 or more.`;
   }
+  if (!f.hasStudents && !f.noStudents) return STUDENTS_NEEDED;
   return null;
 }
+
+/** Items line summary (0076): "2 · 118 of 120 received · 1 damaged or missing", or "2 · not confirmed yet". */
+export function itemsLine(items: Pick<AssetItem, "id" | "qty">[], acks: Map<string, AssetAck>, confirmed: boolean): string {
+  const n = items.length;
+  if (!confirmed || !items.some((i) => acks.has(i.id))) return `${n} · not confirmed yet`;
+  const sent = items.reduce((t, i) => t + i.qty, 0);
+  const got = items.reduce((t, i) => t + (acks.get(i.id)?.qty_received ?? 0), 0);
+  const bad = items.filter((i) => { const o = acks.get(i.id)?.outcome; return o === "damaged" || o === "missing"; }).length;
+  return `${n} · ${got.toLocaleString("en-IN")} of ${sent.toLocaleString("en-IN")} received${bad ? ` · ${bad} damaged or missing` : ""}`;
+}
+/** The university has confirmed at least once, so item outcomes are shown and students can be marked. */
+export const hasConfirmed = (d: Pick<Dispatch, "status">) => d.status === "submitted" || d.status === "sentback" || d.status === "approved";
 
 /** Tracking URL: only http(s), anything else dropped (the database does the same). */
 export const cleanTrackingUrl = (u: string | null | undefined) => {

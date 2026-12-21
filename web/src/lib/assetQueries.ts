@@ -2,13 +2,14 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { PROOF_BUCKET } from "@/lib/proof";
+import type { StudentCounts, StudentRow } from "@/lib/studentCsv";
 import { DEFAULT_TIMING, type AssetAck, type AssetItem, type AssetTiming, type Dispatch, type LogRow, type Receiver, type Row } from "@/lib/assets";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type DB = SupabaseClient<any>;
 
 const DISPATCH_COLS =
-  "id, code, created_by, university_id, event_name, origin, dispatch_date, courier, tracking_id, tracking_url, expected_delivery, note, packed_photos, receipt_photos, status, rounds, clock_start, ack_note, ack_by, ack_at, review_remark, reviewed_by, reviewed_at, cancel_reason, cancelled_by, cancelled_at, created_at, updated_at";
+  "id, code, created_by, university_id, event_name, origin, dispatch_date, courier, tracking_id, tracking_url, expected_delivery, note, packed_photos, receipt_photos, status, rounds, clock_start, ack_note, ack_by, ack_at, review_remark, reviewed_by, reviewed_at, cancel_reason, cancelled_by, cancelled_at, created_at, updated_at, no_students, student_list_file, student_list_by, student_list_at";
 
 async function paged<T>(fetch: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
   const out: T[] = [];
@@ -165,7 +166,8 @@ export async function toDTOs(supabase: DB, rows: LoadedRow[], staffByUni: Record
     const { data } = await supabase.from("asset_dispatch_log").select("id, dispatch_id, at, actor, text").in("dispatch_id", part).order("at").order("id");
     logs.push(...((data ?? []) as typeof logs));
   }
-  const names = await userNames(rows.flatMap((r) => [r.d.ack_by, r.d.reviewed_by, r.d.cancelled_by]));
+  const names = await userNames(rows.flatMap((r) => [r.d.ack_by, r.d.reviewed_by, r.d.cancelled_by, r.d.student_list_by]));
+  const counts = await loadStudentCounts(supabase, rows.map((r) => r.d.id));
   return rows.map((r) => ({
     d: r.d,
     universityName: r.universityName,
@@ -178,8 +180,28 @@ export async function toDTOs(supabase: DB, rows: LoadedRow[], staffByUni: Record
     ackByName: r.d.ack_by ? names.get(r.d.ack_by) ?? null : null,
     reviewedByName: r.d.reviewed_by ? names.get(r.d.reviewed_by) ?? null : null,
     cancelledByName: r.d.cancelled_by ? names.get(r.d.cancelled_by) ?? null : null,
+    studentListByName: r.d.student_list_by ? names.get(r.d.student_list_by) ?? null : null,
+    studentCounts: counts.get(r.d.id) ?? null,
     escalationNames: escalationNames(staffByUni[r.d.university_id]),
   }));
+}
+
+/** Student counts per dispatch (0076 view asset_student_counts; row rules apply). No row = no list. */
+export async function loadStudentCounts(supabase: DB, ids: string[]): Promise<Map<string, StudentCounts>> {
+  const out = new Map<string, StudentCounts>();
+  for (const part of chunks(ids)) {
+    const { data, error } = await supabase.from("asset_student_counts").select("dispatch_id, total, given, not_given").in("dispatch_id", part);
+    if (error) throw new Error(error.message);
+    for (const x of (data ?? []) as (StudentCounts & { dispatch_id: string })[]) out.set(x.dispatch_id, { total: x.total, given: x.given, not_given: x.not_given });
+  }
+  return out;
+}
+
+/** One dispatch's students, in CSV order (row rules: admins, or a ticked receiver of a dispatch that isn't cancelled). */
+export async function loadStudents(supabase: DB, dispatchId: string): Promise<StudentRow[]> {
+  return paged<StudentRow>((a, b) => supabase.from("asset_students")
+    .select("id, student_id, name, batch, status, remarks, marked_by, marked_at")
+    .eq("dispatch_id", dispatchId).order("position").range(a, b));
 }
 
 function omitDispatch<T extends object>(x: T): T {

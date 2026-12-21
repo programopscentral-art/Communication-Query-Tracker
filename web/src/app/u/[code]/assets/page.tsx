@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { requireUniversityAccess, hasAdminAccess } from "@/lib/auth";
+import { requireUniversityAccess, hasAdminAccess, isFullAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { loadAssetTiming, loadDispatches, rowPhotos, signPhotos, toDTOs, universityStaff } from "@/lib/assetQueries";
+import { loadAssetTiming, loadDispatches, loadStudentCounts, rowPhotos, signPhotos, toDTOs, universityStaff } from "@/lib/assetQueries";
 import { dueDate, fmtDay, isWaiting, itemsSummary, shownStatus, istToday } from "@/lib/assets";
 import { StatusPill } from "@/components/assets/AssetBits";
 import { StaffDispatch } from "@/components/assets/StaffAssets";
@@ -39,11 +39,13 @@ export default async function StaffAssetsPage({ params, searchParams }: { params
     return (
       <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
         <Link href={`/u/${code}/assets`} className="font-ui text-sm font-semibold text-muted hover:text-ink">← All dispatches</Link>
-        <StaffDispatch row={dto} urls={urls} canAck={user.canEdit && mine(selected) && isWaiting(selected.d)} timing={timing} />
+        <StaffDispatch row={dto} urls={urls} canAck={user.canEdit && mine(selected) && isWaiting(selected.d)}
+          canMark={user.canEdit && mine(selected) && !isFullAdmin(user)} asAdmin={hasAdminAccess(user) && !mine(selected)} timing={timing} />
       </div>
     );
   }
 
+  const studentCounts = await loadStudentCounts(supabase, rows.map((r) => r.d.id));
   return (
     <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
       <p className="eyebrow mb-2">{uni.name}</p>
@@ -70,6 +72,10 @@ export default async function StaffAssetsPage({ params, searchParams }: { params
                 <p className="mt-1 flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted">
                   <span className="truncate">{meta}</span>
                   <span className="shrink-0 rounded-full bg-line-soft px-2 py-0.5 font-ui text-[10px] font-medium text-muted">Expected {fmtDay(r.d.expected_delivery)}</span>
+                  {(() => {
+                    const c = studentCounts.get(r.d.id);
+                    return c?.total ? <span className="shrink-0 rounded-full bg-line-soft px-2 py-0.5 font-ui text-[10px] font-medium text-muted">Students {c.given.toLocaleString("en-IN")}/{c.total.toLocaleString("en-IN")} given</span> : null;
+                  })()}
                 </p>
               </div>
               <div className="shrink-0 text-right">

@@ -4,12 +4,17 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { submitAck } from "@/app/assets-actions";
 import { OUTCOME_LABEL, ackProblems, itemMeta, shownStatus, type AckDraft, type AssetTiming, type Outcome } from "@/lib/assets";
-import { DispatchFacts, ItemsList, Label, Photos, PhotoPicker, StatusPill, Toast, fmtStamp, useToast, type PickedPhoto, type RowDTO } from "./AssetBits";
+import { DispatchFacts, ItemsSection, Label, Photos, PhotoPicker, StatusPill, Toast, fmtStamp, useToast, type PickedPhoto, type RowDTO } from "./AssetBits";
+import { StudentsSection } from "./StudentList";
 
 const OUTCOMES: Outcome[] = ["received", "damaged", "missing"];
 
-/** One dispatch, full width: facts, note, SE photos; the confirmation form while it waits for this person. */
-export function StaffDispatch({ row, urls, canAck, timing }: { row: RowDTO; urls: Record<string, string>; canAck: boolean; timing: AssetTiming }) {
+/** One dispatch, full width: facts, note, SE photos; the confirmation form while it waits for this person (always
+ *  open), otherwise the collapsible Items line; then the Students line (0076).
+ *  canMark = a ticked receiver who isn't a full admin; asAdmin = an admin looking at a board (watch only). */
+export function StaffDispatch({
+  row, urls, canAck, canMark, asAdmin, timing,
+}: { row: RowDTO; urls: Record<string, string>; canAck: boolean; canMark: boolean; asAdmin: boolean; timing: AssetTiming }) {
   const d = row.d;
   const { toast, show, clear } = useToast();
   return (
@@ -29,19 +34,12 @@ export function StaffDispatch({ row, urls, canAck, timing }: { row: RowDTO; urls
         {canAck ? (
           <AckForm row={row} onDone={(m) => show("ok", m)} onError={(m) => show("error", m)} />
         ) : (
-          <>
-            <div className="mt-6"><Label>Items</Label><ItemsList row={row} urls={urls} /></div>
-            {d.ack_at && (
-              <div className="mt-2 rounded-xl border border-line bg-canvas px-4 py-3">
-                <Label>Remarks</Label>
-                <p className="mt-0.5 whitespace-pre-line font-ui text-sm text-ink">{d.ack_note}</p>
-                <p className="mt-1 font-ui text-xs text-muted">Submitted by {row.ackByName ?? "—"} · {fmtStamp(d.ack_at)}</p>
-              </div>
-            )}
-            {d.status === "submitted" && <p className="mt-4 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 font-ui text-sm text-blue-900">Awaiting approval by the SE team.</p>}
-            {d.status === "approved" && <p className="mt-4 rounded-xl border border-green-200 bg-green-50 px-4 py-3 font-ui text-sm text-green-900">Approved by the SE team{d.reviewed_at ? ` on ${fmtStamp(d.reviewed_at)}` : ""}.</p>}
-          </>
+          d.status === "submitted" && <p className="mt-4 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 font-ui text-sm text-blue-900">Awaiting approval by the SE team.</p>
         )}
+        <div className="mt-6">
+          {!canAck && <ItemsSection row={row} urls={urls} defaultOpen={false} remarksLabel="Remarks" />}
+          <StudentsSection row={row} isAdmin={asAdmin} canManage={false} canMark={canMark} onToast={show} />
+        </div>
       </div>
       <Toast t={toast} onClose={clear} />
     </div>

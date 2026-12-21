@@ -8,6 +8,8 @@ import { loadTeamsSettings } from "@/lib/teamsSender";
 import { inQuietWindow } from "@/lib/teamsCard";
 import { postToTeams } from "@/lib/teams";
 import { sendAssetCards } from "@/lib/assetSender";
+import { loadStudents, userNames } from "@/lib/assetQueries";
+import type { StudentIn, StudentRow } from "@/lib/studentCsv";
 
 // Assets (0074). Every write is ONE database function (all tables save together or not at all); the status rules
 // and who-may-do-what are checked inside it. These actions only pass the values on, turn refusals into plain
@@ -74,6 +76,11 @@ export type DispatchInput = {
   receipt_photos: string[];
   receivers: string[];
   items: { name: string; category: string; asset_tag: string; serial: string; qty: string; condition: string; remarks: string }[];
+  /** 0076. Always sent by this form. */
+  no_students: boolean;
+  /** Only when the list changed: the new list ([] = remove it on edit), and its file name. Absent = keep. */
+  students?: StudentIn[];
+  student_file?: string | null;
 };
 
 export async function saveDispatch(input: DispatchInput): Promise<AssetResult> {
@@ -97,14 +104,15 @@ export async function saveDispatch(input: DispatchInput): Promise<AssetResult> {
   }
   const { data, error } = await supabase.rpc("asset_create", { p: payload });
   if (error) return refusal(error);
-  const r = data as { id: string; code: string; names: string } & CardInfo;
+  const r = data as { id: string; code: string; names: string; students?: number } & CardInfo;
   await logTeamsOff(r, r.id);
   const note = await postNow(r);
   revalidate();
   const card = r.card === "queued"
     ? ` ${r.names} get${r.names.includes(",") ? "" : "s"} a Teams card${note}.`
     : r.card === "teams_off" ? " No Teams card: Teams is off for this university." : "";
-  return { ok: true, id: r.id, message: `${r.code} sent.${card}` };
+  const list = r.students ? ` ${r.students.toLocaleString("en-IN")} student${r.students === 1 ? "" : "s"} linked.` : "";
+  return { ok: true, id: r.id, message: `${r.code} sent.${list}${card}` };
 }
 
 export async function submitAck(input: {
@@ -176,4 +184,71 @@ export async function saveAssetTiming(input: { remindHour: number; remindDays: n
   revalidatePath("/admin/asset-reminders");
   revalidate();
   return { ok: true, message: "Assets reminder settings saved. Applies to all open dispatches." };
+}
+
+// ── Student lists (0076) ─────────────────────────────────────────────────────
+// Reads go through the signed-in user's session (row rules: admins, or a ticked receiver of a dispatch that isn't
+// cancelled). Writes are single database functions that check who / when. Student details never go to Teams.
+
+export type StudentsResult =
+  | { ok: true; students: StudentRow[]; names: Record<string, string> }
+  | { ok: false; error: string };
+
+async function withNames(students: StudentRow[]): Promise<Record<string, string>> {
+  const names = await userNames(students.map((s) => s.marked_by));
+  return Object.fromEntries(names);
+}
+
+export async function getStudents(dispatchId: string): Promise<StudentsResult> {
+  await requireAppUser();
+  if (!UUID.test(dispatchId)) return { ok: false, error: "Unknown dispatch." };
+  try {
+    const students = await loadStudents(await createClient(), dispatchId);
+    return { ok: true, students, names: await withNames(students) };
+  } catch {
+    return { ok: false, error: "Couldn't load the students. Please try again." };
+  }
+}
+
+/** Upload / replace the list from the dispatch detail (full admins; the database checks). */
+export async function replaceStudents(input: { id: string; file: string | null; students: StudentIn[] }): Promise<AssetResult> {
+  await requireAppUser();
+  if (!UUID.test(input.id)) return { ok: false, error: "Unknown dispatch." };
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("asset_replace_student_list", { p_id: input.id, p_file: input.file, p_students: input.students });
+  if (error) return refusal(error);
+  const r = data as { count: number; kept_marked: number; removed: number; replaced: boolean };
+  revalidate();
+  const n = (x: number, w: string) => `${x.toLocaleString("en-IN")} ${w}${x === 1 ? "" : "s"}`;
+  return {
+    ok: true, id: input.id,
+    message: r.replaced
+      ? `Student list replaced: ${n(r.count, "student")}. ${r.kept_marked.toLocaleString("en-IN")} kept their status, ${r.removed.toLocaleString("en-IN")} removed.`
+      : `Student list attached: ${n(r.count, "student")}.`,
+  };
+}
+
+/** Given / Not given / Undo for one or more students (a ticked receiver, after the university confirmed).
+ *  Returns the changed rows so the screen updates without reloading the whole list. */
+export async function markStudents(input: {
+  id: string; ids: string[]; status: "given" | "not_given" | null; remarks?: string; bulk?: boolean;
+}): Promise<{ ok: true; message: string; rows: StudentRow[]; names: Record<string, string> } | { ok: false; error: string }> {
+  await requireAppUser();
+  if (!UUID.test(input.id) || !input.ids.every((x) => UUID.test(x))) return { ok: false, error: "Unknown student." };
+  if (input.status !== null && input.status !== "given" && input.status !== "not_given") return { ok: false, error: "Unknown status." };
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("asset_mark_students", {
+    p_id: input.id, p_ids: input.ids, p_status: input.status, p_remarks: input.remarks ?? null, p_bulk: !!input.bulk,
+  });
+  if (error) { const r = refusal(error); return r.ok ? { ok: false, error: "Couldn't save. Please try again." } : r; }
+  const n = (data as { count: number }).count;
+  const rows: StudentRow[] = [];
+  for (let i = 0; i < input.ids.length; i += 200) {
+    const { data: part } = await supabase.from("asset_students")
+      .select("id, student_id, name, batch, status, remarks, marked_by, marked_at").in("id", input.ids.slice(i, i + 200));
+    rows.push(...((part ?? []) as StudentRow[]));
+  }
+  revalidate();
+  const what = input.status === "given" ? "Given" : input.status === "not_given" ? "Not given" : "not marked";
+  return { ok: true, rows, names: await withNames(rows), message: `${n.toLocaleString("en-IN")} student${n === 1 ? "" : "s"} marked ${what}.` };
 }
