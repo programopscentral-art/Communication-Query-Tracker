@@ -67,7 +67,7 @@ function FieldInput({ f, value, options, disabled, strictLink, linkError }: { f:
     return <textarea name={f.key} defaultValue={value ?? ""} rows={3} disabled={disabled} className="filter-input w-full" />;
   }
   if (f.kind === "link") {
-    return <LinkInput name={f.key} defaultValue={value} disabled={disabled} placeholder="https://… or NA" strict={strictLink} showError={linkError} />;
+    return <LinkInput name={f.key} defaultValue={value} disabled={disabled} placeholder="https://… or NA" strict={strictLink} showError={linkError} openable />;
   }
   const listId = f.kind === "choice" && options?.length ? `opts-${f.key}` : undefined;
   return (
