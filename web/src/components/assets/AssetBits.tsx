@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { compressImage } from "@/lib/proof";
-import { TEMPLATE_CSV, TEMPLATE_NAME, parseStudentCsv, type ParsedList, type StudentCounts } from "@/lib/studentCsv";
+import { TEMPLATE_CSV, TEMPLATE_NAME, sumCounts, type ItemCounts, type StudentCounts } from "@/lib/studentCsv";
 import {
   STATUS_LABEL, STATUS_STYLE, OUTCOME_LABEL, fmtDay, hasConfirmed, itemMeta, itemsLine, shortBy, slotOf,
   type AssetAck, type AssetItem, type Receiver, type ShownStatus,
@@ -21,9 +21,10 @@ export type RowDTO = {
   ackByName: string | null;
   reviewedByName: string | null;
   cancelledByName: string | null;
-  /** 0076: who uploaded the student list, and the counts (null = no list). */
+  /** Who picked the saved student list (0078), and the student counts per product line (lines without students
+   *  are left out). */
   studentListByName: string | null;
-  studentCounts: StudentCounts | null;
+  studentItems: ItemCounts[];
   /** The university's active PM and COS (named in the "Waiting for…" box; tagged on the escalation). */
   escalationNames: string;
 };
@@ -283,7 +284,13 @@ export function Section({
   );
 }
 
-// ── Student CSV (0076) ───────────────────────────────────────────────────────
+/** Totals across product lines (null = no students on the dispatch). */
+export function studentTotals(row: Pick<RowDTO, "studentItems">): StudentCounts | null {
+  const t = sumCounts(row.studentItems);
+  return t.total ? t : null;
+}
+
+// ── Saved-list CSV template (0078) ───────────────────────────────────────────
 export function downloadTemplate() {
   const url = URL.createObjectURL(new Blob([TEMPLATE_CSV], { type: "text/csv;charset=utf-8" }));
   const a = document.createElement("a");
@@ -296,30 +303,6 @@ export function downloadTemplate() {
 }
 
 export const pillBtn = "rounded-full border border-line bg-white px-3.5 py-2 font-ui text-xs font-semibold text-ink hover:border-accent hover:text-accent disabled:opacity-60";
-
-/** A pill button that opens a CSV, reads it in the browser and hands back the parsed list (or the error). */
-export function CsvButton({
-  label, onParsed, onError, disabled, primary,
-}: {
-  label: string; onParsed: (p: ParsedList, file: string) => void; onError: (m: string) => void; disabled?: boolean; primary?: boolean;
-}) {
-  const input = useRef<HTMLInputElement>(null);
-  async function pick(file: File | undefined) {
-    if (input.current) input.current.value = "";
-    if (!file) return;
-    let text: string;
-    try { text = await file.text(); } catch { return onError("Couldn't read that file. Please try again."); }
-    const r = parseStudentCsv(text);
-    if ("error" in r) onError(r.error);
-    else onParsed(r, file.name);
-  }
-  return (
-    <label className={`cursor-pointer ${primary ? "rounded-full bg-accent px-3.5 py-2 font-ui text-xs font-semibold text-white hover:bg-accent-2" : pillBtn} ${disabled ? "pointer-events-none opacity-60" : ""}`}>
-      {label}
-      <input ref={input} type="file" accept=".csv,text/csv" className="sr-only" disabled={disabled} onChange={(e) => pick(e.target.files?.[0])} />
-    </label>
-  );
-}
 
 /** Items line (0076): summary, approved pill, and inside the items, approval remarks, who submitted + POC remarks. */
 export function ItemsSection({ row, urls, defaultOpen, remarksLabel = "POC remarks" }: { row: RowDTO; urls: Record<string, string>; defaultOpen: boolean; remarksLabel?: string }) {

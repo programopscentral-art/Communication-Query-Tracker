@@ -14,14 +14,19 @@ import type { TeamsSettings } from "@/lib/teamsSender";
 type DB = SupabaseClient<any>;
 type Post = (url: string, payload: unknown) => Promise<PostResult>;
 
-type Card = { id: number; dispatch_id: string; kind: AssetCardKind; boa_ids: string[]; remarks: string | null; attempts: number; created_at: string };
+/** A withdrawn card (0078) outlives its dispatch: dispatch_id is null and the snapshot holds what the card shows. */
+type Snapshot = {
+  code: string; university_id: string; university: string; university_code: string; items: string; courier: string;
+  tracking_id: string | null; expected_delivery: string; event_name: string | null; receivers: string;
+};
+type Card = { id: number; dispatch_id: string | null; kind: AssetCardKind; boa_ids: string[]; remarks: string | null; attempts: number; created_at: string; snapshot: Snapshot | null };
 export type AssetSendResult = { ran: boolean; quiet?: boolean; cards: number; failed: number; skipped: number; retry: number };
 
 const MAX_ATTEMPTS = 4;
 
 const CARD_NAME: Record<AssetCardKind, string> = {
   created: "dispatch card", added: "newly-ticked card", reminder: "reminder", escalation: "escalation",
-  manual: "manual reminder", sent_back: "send-back card", cancelled: "cancellation card",
+  manual: "manual reminder", sent_back: "send-back card", cancelled: "cancellation card", withdrawn: "withdrawn card",
 };
 // Skips that mean nobody was told (shown in the dispatch's history). Others ("Already submitted", "Dispatch was
 // cancelled", …) are expected and not logged.
@@ -45,7 +50,9 @@ export async function sendAssetCards(
   const cards = (claimed ?? []) as Card[];
   if (!cards.length) return res;
 
-  const dIds = [...new Set(cards.map((c) => c.dispatch_id))];
+  // Withdrawn cards (0078) have no dispatch; an id that matches nothing keeps the queries valid when all are.
+  const found = [...new Set(cards.map((c) => c.dispatch_id).filter((x): x is string => !!x))];
+  const dIds = found.length ? found : ["00000000-0000-0000-0000-000000000000"];
   const [{ data: ds, error: de }, { data: items }, { data: staff }] = await Promise.all([
     supabase.from("asset_dispatches").select("id, code, status, rounds, clock_start, courier, tracking_id, expected_delivery, event_name, university_id, universities(id, name, code)").in("id", dIds),
     supabase.from("asset_items").select("dispatch_id, position, name, qty").in("dispatch_id", dIds).order("position"),
@@ -56,7 +63,7 @@ export async function sendAssetCards(
   const byId = new Map(((ds ?? []) as unknown as D[]).map((d) => [d.id, d]));
   const staffById = new Map(((staff ?? []) as { id: string; name: string; email: string | null; active: boolean }[]).map((b) => [b.id, b]));
   const { data: recv } = await supabase.from("asset_dispatch_receivers").select("dispatch_id, boa_id").in("dispatch_id", dIds);
-  const uniIds = [...new Set([...byId.values()].map((d) => d.university_id))];
+  const uniIds = [...new Set([...[...byId.values()].map((d) => d.university_id), ...cards.flatMap((c) => (c.snapshot ? [c.snapshot.university_id] : []))])];
   const { data: on } = await supabase.from("university_teams").select("university_id").eq("enabled", true).in("university_id", uniIds);
   const enabled = new Set((on ?? []).map((r) => r.university_id as string));
   const urls = new Map<string, string | null>();
@@ -68,6 +75,7 @@ export async function sendAssetCards(
   };
   // A failed / skipped card is written to the dispatch's history (actor "System") so it shows on the dispatch.
   const logLine = async (c: Card, text: string) => {
+    if (!c.dispatch_id) return;   // a withdrawn card: its dispatch is gone
     await supabase.from("asset_dispatch_log").insert({ dispatch_id: c.dispatch_id, actor: "System", text });
   };
   const skip = async (c: Card, reason: string) => {
@@ -86,11 +94,12 @@ export async function sendAssetCards(
   };
 
   for (const c of cards) {
-    const d = byId.get(c.dispatch_id);
-    const uni = d?.universities;
-    if (!d || !uni) { await skip(c, "Dispatch no longer exists"); continue; }
-    if (c.kind === "sent_back" && d.status !== "sentback") { await skip(c, "Already resubmitted"); continue; }
-    if (["created", "added", "reminder", "escalation", "manual"].includes(c.kind) && d.status !== "open" && d.status !== "sentback") {
+    const snap = c.kind === "withdrawn" ? c.snapshot : null;
+    const d = snap || !c.dispatch_id ? undefined : byId.get(c.dispatch_id);
+    const uni = snap ? { id: snap.university_id, name: snap.university, code: snap.university_code } : d?.universities;
+    if ((!snap && !d) || !uni) { await skip(c, "Dispatch no longer exists"); continue; }
+    if (d && c.kind === "sent_back" && d.status !== "sentback") { await skip(c, "Already resubmitted"); continue; }
+    if (d && ["created", "added", "reminder", "escalation", "manual"].includes(c.kind) && d.status !== "open" && d.status !== "sentback") {
       await skip(c, d.status === "cancelled" ? "Dispatch was cancelled" : "Already submitted"); continue;
     }
     if (!enabled.has(uni.id)) { await skip(c, `Teams reminders are off for ${uni.name}`); continue; }
@@ -107,18 +116,24 @@ export async function sendAssetCards(
     if (!people.length) { await skip(c, "Nobody active to tag"); continue; }
     const tagged = people.filter((p) => isTaggableEmail(p.email));
     const notTagged = people.filter((p) => !isTaggableEmail(p.email)).map((p) => p.name);
-    const receiverNames = (recv ?? []).filter((r) => r.dispatch_id === d.id).map((r) => staffById.get(r.boa_id as string)?.name).filter(Boolean).join(", ");
-
-    const r = await post(url, buildAssetCard({
-      kind: c.kind, code: d.code, university: uni.name, universityCode: uni.code, dispatchId: d.id,
-      items: itemsSummary((items ?? []).filter((i) => i.dispatch_id === d.id) as { name: string; qty: number }[]),
-      courier: d.courier, trackingId: d.tracking_id, expected: fmtDay(d.expected_delivery), eventName: d.event_name,
-      receivers: receiverNames, remarks: c.remarks,
-      // Escalation heading: how late it was when the daily step queued it (0075: the days are a setting).
-      lateDays: c.kind === "escalation" ? daysBetween(d.clock_start, istToday(new Date(c.created_at))) : undefined,
-      fromSendBack: d.rounds > 0 && d.status === "sentback",
-      tagged: tagged.map((p) => ({ name: p.name, email: p.email! })), notTagged,
-    }));
+    const who = { tagged: tagged.map((p) => ({ name: p.name, email: p.email! })), notTagged };
+    const r = await post(url, snap
+      ? buildAssetCard({
+        kind: c.kind, code: snap.code, university: snap.university, universityCode: snap.university_code, dispatchId: "",
+        items: snap.items, courier: snap.courier, trackingId: snap.tracking_id, expected: fmtDay(snap.expected_delivery),
+        eventName: snap.event_name, receivers: snap.receivers, remarks: null, ...who,
+      })
+      : buildAssetCard({
+        kind: c.kind, code: d!.code, university: uni.name, universityCode: uni.code, dispatchId: d!.id,
+        items: itemsSummary((items ?? []).filter((i) => i.dispatch_id === d!.id) as { name: string; qty: number }[]),
+        courier: d!.courier, trackingId: d!.tracking_id, expected: fmtDay(d!.expected_delivery), eventName: d!.event_name,
+        receivers: (recv ?? []).filter((x) => x.dispatch_id === d!.id).map((x) => staffById.get(x.boa_id as string)?.name).filter(Boolean).join(", "),
+        remarks: c.remarks,
+        // Escalation heading: how late it was when the daily step queued it (0075: the days are a setting).
+        lateDays: c.kind === "escalation" ? daysBetween(d!.clock_start, istToday(new Date(c.created_at))) : undefined,
+        fromSendBack: d!.rounds > 0 && d!.status === "sentback",
+        ...who,
+      }));
     const message = scrub(r.message, 300);
     if (r.ok) {
       res.cards++;

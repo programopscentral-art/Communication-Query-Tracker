@@ -1,6 +1,6 @@
 import { requireAdmin, isFullAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { loadAssetTiming, loadDispatches, rowPhotos, signPhotos, toDTOs, universityStaff } from "@/lib/assetQueries";
+import { loadAssetTiming, loadDispatches, loadStudentLists, rowPhotos, signPhotos, toDTOs, universityStaff } from "@/lib/assetQueries";
 import { DEFAULT_CATEGORIES, DEFAULT_COURIERS } from "@/lib/assets";
 import { AdminAssets } from "@/components/assets/AdminAssets";
 
@@ -17,13 +17,16 @@ export default async function AssetsPage({ searchParams }: { searchParams: Promi
   const sp = await searchParams;
   const supabase = await createClient();
 
-  const [rows, { data: unis }, timing] = await Promise.all([
+  const [rows, { data: allUnis }, timing, lists] = await Promise.all([
     loadDispatches(supabase),
-    // Pickers: visible, not hidden universities (concealed ones are hidden from every login by the row rules).
-    supabase.from("universities").select("id, name").eq("hidden", false).order("name"),
+    // Concealed universities are hidden from every login by the row rules. Pickers: not hidden; a student-list CSV
+    // may name any of them (hidden included), like the database's student_list_university().
+    supabase.from("universities").select("id, name, code, hidden").order("name"),
     loadAssetTiming(),
+    loadStudentLists(supabase),
   ]);
-  const staffByUni = await universityStaff(supabase, [...new Set([...(unis ?? []).map((u) => u.id as string), ...rows.map((r) => r.d.university_id)])]);
+  const unis = (allUnis ?? []).filter((u) => !u.hidden);
+  const staffByUni = await universityStaff(supabase, [...new Set([...unis.map((u) => u.id as string), ...rows.map((r) => r.d.university_id)])]);
   const [dtos, urls] = await Promise.all([toDTOs(supabase, rows, staffByUni), signPhotos(rows.flatMap(rowPhotos))]);
 
   const maxCode = rows.reduce((n, r) => Math.max(n, Number(r.d.code.slice(3)) || 0), 0) + 1;
@@ -35,7 +38,9 @@ export default async function AssetsPage({ searchParams }: { searchParams: Promi
       urls={urls}
       me={me.id}
       canEdit={isFullAdmin(me)}
-      universities={(unis ?? []) as { id: string; name: string }[]}
+      universities={unis.map((u) => ({ id: u.id as string, name: u.name as string }))}
+      lists={lists}
+      listUniversities={(allUnis ?? []).map((u) => ({ id: u.id as string, name: u.name as string, code: u.code as string }))}
       staffByUni={staffByUni}
       suggestions={{
         events: uniq(rows.map((r) => r.d.event_name)),

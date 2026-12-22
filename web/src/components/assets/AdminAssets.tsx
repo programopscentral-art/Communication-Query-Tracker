@@ -2,14 +2,17 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { cancelDispatch, remindDispatch, reviewDispatch } from "@/app/assets-actions";
+import { deleteDispatch, remindDispatch, reviewDispatch } from "@/app/assets-actions";
 import {
-  ACK_FILTER_LABEL, STAT_CARDS, dueDate, escalationDate, fmtDay, hourLabel, inStat, isWaiting, itemsSummary, matchesFilters, missingLines, shownStatus, istToday, type AckFilter, type AssetTiming, type Filters, type Receiver, type StatFilter,
+  ACK_FILTER_LABEL, NO_STUDENTS, STAT_CARDS, dueDate, escalationDate, fmtDay, hourLabel, inStat, isWaiting, itemsSummary, matchesFilters, missingLines, shownStatus, istToday, type AckFilter, type AssetTiming, type Filters, type Receiver, type StatFilter,
 } from "@/lib/assets";
+import type { SavedList } from "@/lib/assetQueries";
+import type { UniRef } from "@/lib/studentCsv";
 import {
-  DispatchFacts, HistorySection, ItemsSection, Label, Photos, StatusPill, Toast, fmtStamp, useToast, type RowDTO,
+  DispatchFacts, HistorySection, ItemsSection, Label, Photos, StatusPill, Toast, fmtStamp, studentTotals, useToast, type RowDTO,
 } from "./AssetBits";
 import { StudentsSection } from "./StudentList";
+import { StudentLists } from "./StudentLists";
 import { DispatchForm, blankForm, emptyLine, type FormInit } from "./DispatchForm";
 
 const TONE: Record<string, string> = {
@@ -21,8 +24,12 @@ const DOT: Record<string, string> = {
 const EMPTY: Filters = { q: "", mine: true, uni: "", cat: "", product: "", staff: "", from: "", to: "", ack: "" };
 
 export function AdminAssets({
-  rows, urls, me, canEdit, universities, staffByUni, suggestions, nextCode, initialSelected, timing,
+  rows, urls, me, canEdit, universities, staffByUni, suggestions, nextCode, initialSelected, timing, lists, listUniversities,
 }: {
+  /** Saved student lists (0078). */
+  lists: SavedList[];
+  /** Universities a list CSV may name: every one not concealed (hidden included). */
+  listUniversities: UniRef[];
   rows: RowDTO[];
   urls: Record<string, string>;
   me: string;
@@ -43,6 +50,13 @@ export function AdminAssets({
   const [sel, setSel] = useState<string | null>(initialSelected);
   const [form, setForm] = useState<FormInit | null>(null);
   const [formKey, setFormKey] = useState(0);
+  const [tab, setTab] = useState<"dispatches" | "lists">("dispatches");
+  const usedBy = useMemo(() => {
+    const m: Record<string, string[]> = {};
+    for (const r of rows) if (r.d.student_list_id) (m[r.d.student_list_id] ??= []).push(r.d.code);
+    for (const k of Object.keys(m)) m[k].sort();
+    return m;
+  }, [rows]);
 
   const full = useMemo(() => rows.map((r) => ({ ...r, ackMap: new Map(r.acks.map((a) => [a.item_id, a])) })), [rows]);
   const filtered = full.filter((r) => matchesFilters({ ...r, acks: r.ackMap }, f, me));
@@ -66,6 +80,7 @@ export function AdminAssets({
   function openForm(init: FormInit) {
     setForm(init);
     setFormKey((k) => k + 1);
+    setTab("dispatches");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
   function editInit(r: RowDTO): FormInit {
@@ -77,8 +92,14 @@ export function AdminAssets({
       note: d.note ?? "", packed_photos: d.packed_photos.map(photo), receipt_photos: d.receipt_photos.map(photo),
       receivers: r.receivers.map((x) => x.boa_id),
       noStudents: d.no_students,
-      existingList: r.studentCounts?.total ? { count: r.studentCounts.total, file: d.student_list_file } : null,
-      items: r.items.map((i) => ({ name: i.name, category: i.category, asset_tag: i.asset_tag ?? "", serial: i.serial ?? "", qty: String(i.qty), condition: i.condition, remarks: i.remarks ?? "" })),
+      listId: d.no_students ? "" : d.student_list_id ?? "",
+      // The list was deleted since: it has to be picked again to save.
+      deletedListName: !d.no_students && !d.student_list_id ? d.student_list_name : null,
+      items: r.items.map((i) => ({
+        name: i.name, category: i.category, asset_tag: i.asset_tag ?? "", serial: i.serial ?? "", qty: String(i.qty), condition: i.condition, remarks: i.remarks ?? "",
+        match: d.no_students || !d.student_list_id ? "" : i.student_product ?? NO_STUDENTS,
+        onlyNew: !!i.student_only_new, auto: false,
+      })),
     };
   }
   function missingInit(r: RowDTO & { ackMap: Map<string, RowDTO["acks"][number]> }): FormInit {
@@ -107,12 +128,24 @@ export function AdminAssets({
         </div>
       </div>
 
-      {form && canEdit && (
+      <div className="mt-5 inline-flex rounded-full border border-line bg-white p-0.5 font-ui text-sm font-semibold" role="tablist">
+        {([["dispatches", "Dispatches"], ["lists", `Student lists · ${lists.length}`]] as const).map(([k, l]) => (
+          <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
+            className={`rounded-full px-4 py-1.5 ${tab === k ? "bg-ink text-white" : "text-muted hover:text-ink"}`}>{l}</button>
+        ))}
+      </div>
+
+      {tab === "lists" && (
+        <StudentLists lists={lists} usedBy={usedBy} universities={listUniversities} canEdit={canEdit} onToast={show} onSaved={() => router.refresh()} />
+      )}
+
+      {form && canEdit && tab === "dispatches" && (
         <DispatchForm
           key={formKey}
           init={form}
           universities={universities}
           staffByUni={staffByUni}
+          lists={lists}
           timing={timing}
           suggestions={suggestions}
           nextCode={nextCode}
@@ -127,6 +160,7 @@ export function AdminAssets({
         />
       )}
 
+      {tab === "dispatches" && (<>
       {/* stat cards = status filter */}
       <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
         {STAT_CARDS.map((c) => (
@@ -185,14 +219,17 @@ export function AdminAssets({
                       <td className="px-4 py-3">
                         <StatusPill s={s} />
                         {isWaiting(r.d) && <p className="mt-1 font-ui text-xs text-muted">Due {fmtDay(dueDate(r.d, timing))}</p>}
-                        {!!r.studentCounts?.total && r.d.status !== "cancelled" && (
-                          <div className="mt-1.5 w-28">
-                            <p className="font-ui text-xs text-muted">Students {r.studentCounts.given.toLocaleString("en-IN")}/{r.studentCounts.total.toLocaleString("en-IN")}</p>
-                            <div className="mt-1 h-1 overflow-hidden rounded-full bg-line-soft">
-                              <div className="h-full rounded-full bg-success" style={{ width: `${Math.round((r.studentCounts.given / r.studentCounts.total) * 100)}%` }} />
+                        {(() => {
+                          const t = studentTotals(r);
+                          return t && r.d.status !== "cancelled" && (
+                            <div className="mt-1.5 w-28">
+                              <p className="font-ui text-xs text-muted">Students {t.given.toLocaleString("en-IN")}/{t.total.toLocaleString("en-IN")}</p>
+                              <div className="mt-1 h-1 overflow-hidden rounded-full bg-line-soft">
+                                <div className="h-full rounded-full bg-success" style={{ width: `${Math.round((t.given / t.total) * 100)}%` }} />
+                              </div>
                             </div>
-                          </div>
-                        )}
+                          );
+                        })()}
                       </td>
                     </tr>
                   );
@@ -210,12 +247,14 @@ export function AdminAssets({
               onToast={show}
               onEdit={() => openForm(editInit(selected))}
               onMissing={() => openForm(missingInit(selected))}
+              onDeleted={() => { setSel(null); setForm(null); }}
               refresh={() => router.refresh()} />
           ) : (
             <div className="card flex min-h-40 items-center justify-center p-6 font-ui text-sm text-muted">Pick a dispatch to see its details.</div>
           )}
         </div>
       </div>
+      </>)}
       <Toast t={toast} onClose={clear} />
     </div>
   );
@@ -231,8 +270,9 @@ function Sel({ label, value, onChange, options }: { label: string; value: string
 }
 
 function Detail({
-  r, urls, canEdit, today, timing, onToast, onEdit, onMissing, refresh,
+  r, urls, canEdit, today, timing, onToast, onEdit, onMissing, onDeleted, refresh,
 }: {
+  onDeleted: () => void;
   r: RowDTO & { ackMap: Map<string, RowDTO["acks"][number]> };
   urls: Record<string, string>;
   canEdit: boolean;
@@ -245,8 +285,7 @@ function Detail({
 }) {
   const d = r.d;
   const [pending, start] = useTransition();
-  const [cancelling, setCancelling] = useState(false);
-  const [reason, setReason] = useState("");
+  const [deleting, setDeleting] = useState(false);
   const [remarks, setRemarks] = useState("");
   const run = (fn: () => Promise<{ ok: true; message: string } | { ok: false; error: string }>, after?: () => void) =>
     start(async () => {
@@ -273,24 +312,24 @@ function Detail({
             {d.status === "open" && (
               <>
                 <button type="button" disabled={pending} onClick={onEdit} className="rounded-full border border-line px-3.5 py-2 font-ui text-xs font-semibold text-ink hover:border-accent hover:text-accent">Edit</button>
-                <button type="button" disabled={pending} onClick={() => setCancelling(true)} className="rounded-full border border-red-200 px-3.5 py-2 font-ui text-xs font-semibold text-danger hover:bg-red-50">Cancel dispatch</button>
+                <button type="button" disabled={pending} onClick={() => setDeleting(true)}
+                  className="rounded-full bg-danger px-3.5 py-2 font-ui text-xs font-semibold text-white hover:opacity-90">Delete dispatch</button>
               </>
             )}
           </div>
         )}
       </div>
 
-      {cancelling && (
+      {deleting && d.status === "open" && (
         <div className="mt-4 rounded-2xl border border-red-200 bg-red-50 p-4">
-          <label className="block">
-            <span className="font-ui text-sm font-semibold text-red-900">Why is it cancelled?</span>
-            <textarea className="filter-input mt-1.5 min-h-20 w-full" maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} />
-          </label>
+          <p className="font-ui text-sm text-red-900">
+            Delete {d.code}? It&rsquo;s removed for everyone and its reminders stop. {r.receivers.map((x) => x.name).join(", ") || "The receivers"} get a Teams card saying it was withdrawn. This can&rsquo;t be undone.
+          </p>
           <div className="mt-3 flex gap-2">
             <button type="button" disabled={pending}
-              onClick={() => (reason.trim() ? run(() => cancelDispatch({ id: d.id, reason }), () => setCancelling(false)) : onToast("error", "Write why it is cancelled."))}
-              className="rounded-full bg-danger px-4 py-2 font-ui text-xs font-semibold text-white disabled:opacity-60">Confirm cancel</button>
-            <button type="button" onClick={() => setCancelling(false)} className="rounded-full border border-line bg-white px-4 py-2 font-ui text-xs font-semibold text-ink">Keep it</button>
+              onClick={() => run(() => deleteDispatch({ id: d.id }), () => { setDeleting(false); onDeleted(); })}
+              className="rounded-full bg-danger px-4 py-2 font-ui text-xs font-semibold text-white disabled:opacity-60">{pending ? "Deleting…" : "Delete"}</button>
+            <button type="button" onClick={() => setDeleting(false)} className="rounded-full border border-line bg-white px-4 py-2 font-ui text-xs font-semibold text-ink">Keep it</button>
           </div>
         </div>
       )}
@@ -344,7 +383,7 @@ function Detail({
 
       <div className="mt-6">
         <ItemsSection row={r} urls={urls} defaultOpen={d.status === "submitted"} />
-        <StudentsSection row={r} isAdmin canManage={canEdit} canMark={false} onToast={onToast} />
+        <StudentsSection row={r} isAdmin canMark={false} onToast={onToast} />
         <HistorySection row={r} />
       </div>
     </div>

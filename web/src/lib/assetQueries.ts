@@ -2,14 +2,14 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { PROOF_BUCKET } from "@/lib/proof";
-import type { StudentCounts, StudentRow } from "@/lib/studentCsv";
+import type { ItemCounts, StudentCounts, StudentRow } from "@/lib/studentCsv";
 import { DEFAULT_TIMING, type AssetAck, type AssetItem, type AssetTiming, type Dispatch, type LogRow, type Receiver, type Row } from "@/lib/assets";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type DB = SupabaseClient<any>;
 
 const DISPATCH_COLS =
-  "id, code, created_by, university_id, event_name, origin, dispatch_date, courier, tracking_id, tracking_url, expected_delivery, note, packed_photos, receipt_photos, status, rounds, clock_start, ack_note, ack_by, ack_at, review_remark, reviewed_by, reviewed_at, cancel_reason, cancelled_by, cancelled_at, created_at, updated_at, no_students, student_list_file, student_list_by, student_list_at";
+  "id, code, created_by, university_id, event_name, origin, dispatch_date, courier, tracking_id, tracking_url, expected_delivery, note, packed_photos, receipt_photos, status, rounds, clock_start, ack_note, ack_by, ack_at, review_remark, reviewed_by, reviewed_at, cancel_reason, cancelled_by, cancelled_at, created_at, updated_at, no_students, student_list_id, student_list_name, student_list_by, student_list_at";
 
 async function paged<T>(fetch: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
   const out: T[] = [];
@@ -40,7 +40,7 @@ export async function loadDispatches(supabase: DB, opts: { ids?: string[] } = {}
   const recv: { dispatch_id: string; boa_id: string }[] = [];
   for (const part of chunks(ids)) {
     const [i, k, r] = await Promise.all([
-      supabase.from("asset_items").select("id, dispatch_id, position, name, category, asset_tag, serial, qty, condition, remarks").in("dispatch_id", part).order("position"),
+      supabase.from("asset_items").select("id, dispatch_id, position, name, category, asset_tag, serial, qty, condition, remarks, student_product, student_only_new").in("dispatch_id", part).order("position"),
       supabase.from("asset_item_acks").select("item_id, dispatch_id, outcome, qty_received, photos").in("dispatch_id", part),
       supabase.from("asset_dispatch_receivers").select("dispatch_id, boa_id").in("dispatch_id", part),
     ]);
@@ -167,7 +167,7 @@ export async function toDTOs(supabase: DB, rows: LoadedRow[], staffByUni: Record
     logs.push(...((data ?? []) as typeof logs));
   }
   const names = await userNames(rows.flatMap((r) => [r.d.ack_by, r.d.reviewed_by, r.d.cancelled_by, r.d.student_list_by]));
-  const counts = await loadStudentCounts(supabase, rows.map((r) => r.d.id));
+  const counts = await loadStudentItemCounts(supabase, rows.map((r) => r.d.id));
   return rows.map((r) => ({
     d: r.d,
     universityName: r.universityName,
@@ -181,7 +181,7 @@ export async function toDTOs(supabase: DB, rows: LoadedRow[], staffByUni: Record
     reviewedByName: r.d.reviewed_by ? names.get(r.d.reviewed_by) ?? null : null,
     cancelledByName: r.d.cancelled_by ? names.get(r.d.cancelled_by) ?? null : null,
     studentListByName: r.d.student_list_by ? names.get(r.d.student_list_by) ?? null : null,
-    studentCounts: counts.get(r.d.id) ?? null,
+    studentItems: counts.get(r.d.id) ?? [],
     escalationNames: escalationNames(staffByUni[r.d.university_id]),
   }));
 }
@@ -197,11 +197,47 @@ export async function loadStudentCounts(supabase: DB, ids: string[]): Promise<Ma
   return out;
 }
 
-/** One dispatch's students, in CSV order (row rules: admins, or a ticked receiver of a dispatch that isn't cancelled). */
+/** Student counts per product line (0078 view asset_student_item_counts; row rules apply). Lines without
+ *  students have no row. */
+export async function loadStudentItemCounts(supabase: DB, ids: string[]): Promise<Map<string, ItemCounts[]>> {
+  const out = new Map<string, ItemCounts[]>();
+  for (const part of chunks(ids)) {
+    const { data, error } = await supabase.from("asset_student_item_counts").select("dispatch_id, item_id, total, given, not_given").in("dispatch_id", part);
+    if (error) throw new Error(error.message);
+    for (const x of (data ?? []) as (ItemCounts & { dispatch_id: string })[]) {
+      (out.get(x.dispatch_id) ?? out.set(x.dispatch_id, []).get(x.dispatch_id)!).push({ item_id: x.item_id, total: x.total, given: x.given, not_given: x.not_given });
+    }
+  }
+  return out;
+}
+
+/** One dispatch's students, every product line, in list order (row rules: admins, or a ticked receiver of a
+ *  dispatch that isn't cancelled). */
+export const STUDENT_COLS = "id, item_id, niat_id, name, batch, status, remarks, marked_by, marked_at";
 export async function loadStudents(supabase: DB, dispatchId: string): Promise<StudentRow[]> {
   return paged<StudentRow>((a, b) => supabase.from("asset_students")
-    .select("id, student_id, name, batch, status, remarks, marked_by, marked_at")
-    .eq("dispatch_id", dispatchId).order("position").range(a, b));
+    .select(STUDENT_COLS).eq("dispatch_id", dispatchId).order("item_id").order("position").range(a, b));
+}
+
+// ── Saved student lists (0078) ───────────────────────────────────────────────
+export type SavedList = {
+  id: string; name: string; file_name: string | null; uploaded_by_name: string; uploaded_at: string;
+  /** [list_id, university_id, product, students] rows of the counts view, for this list. */
+  counts: { university_id: string; product: string; students: number }[];
+};
+/** Every saved list with its per university × product counts (admins only — row rules). */
+export async function loadStudentLists(supabase: DB): Promise<SavedList[]> {
+  const { data: lists, error } = await supabase.from("student_lists").select("id, name, file_name, uploaded_by, uploaded_at").order("uploaded_at", { ascending: false });
+  if (error) throw new Error(error.message);
+  if (!lists?.length) return [];
+  const counts = await paged<{ list_id: string; university_id: string; product: string; students: number }>((a, b) =>
+    supabase.from("student_list_product_counts").select("list_id, university_id, product, students").order("list_id").order("product").range(a, b));
+  const names = await userNames(lists.map((l) => l.uploaded_by as string | null));
+  return lists.map((l) => ({
+    id: l.id as string, name: l.name as string, file_name: (l.file_name as string | null) ?? null,
+    uploaded_by_name: (l.uploaded_by && names.get(l.uploaded_by as string)) || "—", uploaded_at: l.uploaded_at as string,
+    counts: counts.filter((c) => c.list_id === l.id).map((c) => ({ university_id: c.university_id, product: c.product, students: c.students })),
+  }));
 }
 
 function omitDispatch<T extends object>(x: T): T {

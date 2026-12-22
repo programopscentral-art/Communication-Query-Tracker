@@ -9,6 +9,9 @@ export type Condition = "New" | "Good" | "Used";
 export type AssetItem = {
   id: string; position: number; name: string; category: string; asset_tag: string | null; serial: string | null;
   qty: number; condition: Condition; remarks: string | null;
+  /** 0078: the saved-list product this line is matched to (null = no students), and "only students not on an
+   *  earlier dispatch". */
+  student_product: string | null; student_only_new: boolean;
 };
 export type AssetAck = { item_id: string; outcome: Outcome; qty_received: number; photos: string[] };
 export type Receiver = {
@@ -24,8 +27,10 @@ export type Dispatch = {
   ack_note: string | null; ack_by: string | null; ack_at: string | null; review_remark: string | null; reviewed_by: string | null;
   reviewed_at: string | null; cancel_reason: string | null; cancelled_by: string | null; cancelled_at: string | null;
   created_at: string; updated_at: string;
-  /** 0076: "No students for this dispatch", and the attached student list's file / uploader / time. */
-  no_students: boolean; student_list_file: string | null; student_list_by: string | null; student_list_at: string | null;
+  /** "No students for this dispatch" (0076); the saved student list picked (0078: id — null once the list is
+   *  deleted —, name copied at pick time, who / when). */
+  no_students: boolean; student_list_id: string | null; student_list_name: string | null;
+  student_list_by: string | null; student_list_at: string | null;
 };
 
 export const STATUS_LABEL: Record<ShownStatus, string> = {
@@ -190,7 +195,13 @@ export function missingLines(items: AssetItem[], acks: Map<string, AssetAck>) {
 }
 
 // ── Form lines ───────────────────────────────────────────────────────────────
-export type ItemLine = { key: string; name: string; category: string; asset_tag: string; serial: string; qty: string; condition: Condition; remarks: string };
+/** match (0078): "" = not chosen yet, NO_STUDENTS = "No students for this product", otherwise a list product.
+ *  onlyNew = only students not on an earlier dispatch; auto = set by auto-match (re-matched when the name changes). */
+export type ItemLine = {
+  key: string; name: string; category: string; asset_tag: string; serial: string; qty: string; condition: Condition; remarks: string;
+  match: string; onlyNew: boolean; auto: boolean;
+};
+export const NO_STUDENTS = "\u0000none";
 export const isBlankLine = (l: ItemLine) => ![l.name, l.category, l.asset_tag, l.serial, l.remarks].some((x) => x.trim());
 
 /** "Split into N units": N lines of qty 1. A tag ending in a number counts up keeping its width
@@ -204,17 +215,33 @@ export function splitLine(l: ItemLine, newKey: () => string): ItemLine[] {
     key: i === 0 ? l.key : newKey(),
     qty: "1",
     serial: i === 0 ? l.serial : "",
+    // one line per list product: the extra units carry no students
+    match: i === 0 ? l.match : l.match ? NO_STUDENTS : "",
+    auto: i === 0 ? l.auto : false,
     asset_tag: !tag ? "" : m ? `${m[1]}${String(Number(m[2]) + i).padStart(m[2].length, "0")}` : `${tag}-${i + 1}`,
   }));
 }
 
-export const STUDENTS_NEEDED = 'Upload the student CSV, or tick "No students for this dispatch".';
+export const STUDENTS_NEEDED = 'Pick a student list, or tick "No students for this dispatch".';
+export const NOTHING_MATCHED = 'No product is matched to the list. Match one, or tick "No students for this dispatch".';
+export const chooseFor = (name: string) => `Choose students for ${name}: a product from the list, or "No students for this product".`;
 
-/** The first problem with a dispatch form, in the order the spec lists them (null = ok). Last: a student list or
- *  "No students for this dispatch" (0076). */
+/** The students part of the form (0078): what's wrong, and where to show the red outline (the box, or lines). */
+export function studentProblem(f: { listId: string; noStudents: boolean; items: ItemLine[] }): { message: string; box: boolean; lines: string[] } | null {
+  if (f.noStudents) return null;
+  if (!f.listId) return { message: STUDENTS_NEEDED, box: true, lines: [] };
+  const lines = f.items.filter((l) => !isBlankLine(l));
+  const unset = lines.filter((l) => !l.match);
+  if (unset.length) return { message: chooseFor(unset[0].name.trim()), box: false, lines: unset.map((l) => l.key) };
+  if (!lines.some((l) => l.match !== NO_STUDENTS)) return { message: NOTHING_MATCHED, box: true, lines: [] };
+  return null;
+}
+
+/** The first problem with a dispatch form, in the order the spec lists them (null = ok). Last: the students
+ *  (a saved list with every line matched, or "No students for this dispatch" — 0078). */
 export function formProblem(f: {
   university_id: string; receivers: string[]; courier: string; expected_delivery: string; dispatch_date: string; items: ItemLine[];
-  hasStudents: boolean; noStudents: boolean;
+  listId: string; noStudents: boolean;
 }): string | null {
   if (!f.university_id) return "Choose the university.";
   if (!f.receivers.length) return "Tick at least one person to receive it.";
@@ -229,8 +256,7 @@ export function formProblem(f: {
     const q = Number(l.qty);
     if (!Number.isInteger(q) || q < 1) return `Quantity for ${l.name.trim()} must be 1 or more.`;
   }
-  if (!f.hasStudents && !f.noStudents) return STUDENTS_NEEDED;
-  return null;
+  return studentProblem(f)?.message ?? null;
 }
 
 /** Items line summary (0076): "2 · 118 of 120 received · 1 damaged or missing", or "2 · not confirmed yet". */

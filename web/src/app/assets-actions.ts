@@ -8,8 +8,9 @@ import { loadTeamsSettings } from "@/lib/teamsSender";
 import { inQuietWindow } from "@/lib/teamsCard";
 import { postToTeams } from "@/lib/teams";
 import { sendAssetCards } from "@/lib/assetSender";
-import { loadStudents, userNames } from "@/lib/assetQueries";
-import type { StudentIn, StudentRow } from "@/lib/studentCsv";
+import { STUDENT_COLS, loadStudents, userNames } from "@/lib/assetQueries";
+import { PROOF_BUCKET } from "@/lib/proof";
+import type { ListRowIn, StudentRow } from "@/lib/studentCsv";
 
 // Assets (0074). Every write is ONE database function (all tables save together or not at all); the status rules
 // and who-may-do-what are checked inside it. These actions only pass the values on, turn refusals into plain
@@ -75,12 +76,12 @@ export type DispatchInput = {
   packed_photos: string[];
   receipt_photos: string[];
   receivers: string[];
-  items: { name: string; category: string; asset_tag: string; serial: string; qty: string; condition: string; remarks: string }[];
-  /** 0076. Always sent by this form. */
+  /** student_product (0078): a list product, null = "No students for this product"; left out = not chosen (the
+   *  database refuses). only_new = only students not already on an earlier dispatch. */
+  items: { name: string; category: string; asset_tag: string; serial: string; qty: string; condition: string; remarks: string; student_product?: string | null; only_new?: boolean }[];
+  /** "No students for this dispatch", or the saved list (0078). Students are copied in the database. */
   no_students: boolean;
-  /** Only when the list changed: the new list ([] = remove it on edit), and its file name. Absent = keep. */
-  students?: StudentIn[];
-  student_file?: string | null;
+  student_list_id: string | null;
 };
 
 export async function saveDispatch(input: DispatchInput): Promise<AssetResult> {
@@ -111,7 +112,7 @@ export async function saveDispatch(input: DispatchInput): Promise<AssetResult> {
   const card = r.card === "queued"
     ? ` ${r.names} get${r.names.includes(",") ? "" : "s"} a Teams card${note}.`
     : r.card === "teams_off" ? " No Teams card: Teams is off for this university." : "";
-  const list = r.students ? ` ${r.students.toLocaleString("en-IN")} student${r.students === 1 ? "" : "s"} linked.` : "";
+  const list = r.students ? ` ${r.students.toLocaleString("en-IN")} student${r.students === 1 ? "" : "s"} added from the list.` : "";
   return { ok: true, id: r.id, message: `${r.code} sent.${list}${card}` };
 }
 
@@ -144,17 +145,28 @@ export async function reviewDispatch(input: { id: string; decision: "approve" | 
   };
 }
 
-export async function cancelDispatch(input: { id: string; reason: string }): Promise<AssetResult> {
+/** Delete dispatch (0078; replaces Cancel): full admins, only while open — the database checks. A "withdrawn" Teams
+ *  card goes to the receivers first (Teams on); then the photo files are removed. */
+export async function deleteDispatch(input: { id: string }): Promise<AssetResult> {
   await requireAppUser();
   if (!UUID.test(input.id)) return { ok: false, error: "Unknown dispatch." };
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc("asset_cancel", { p_id: input.id, p_reason: input.reason });
+  const { data, error } = await supabase.rpc("asset_delete", { p_id: input.id });
   if (error) return refusal(error);
-  const r = data as CardInfo;
-  await logTeamsOff(r, input.id);
+  const r = data as CardInfo & { code: string; names: string; photos: string[] | null };
+  if (r.photos?.length) {
+    try {
+      await createAdminClient().storage.from(PROOF_BUCKET).remove(r.photos);
+    } catch {
+      // Orphan files only cost storage; the dispatch is gone either way.
+    }
+  }
   const note = await postNow(r);
   revalidate();
-  return { ok: true, id: input.id, message: `Dispatch cancelled.${r.card === "queued" ? ` The receivers get a Teams card${note}.` : r.card === "teams_off" ? " No Teams card: Teams is off for this university." : ""}` };
+  const card = r.card === "queued"
+    ? ` ${r.names} get${r.names.includes(",") ? "" : "s"} a Teams card saying it was withdrawn${note}.`
+    : r.card === "teams_off" ? " No Teams card: Teams is off for this university." : "";
+  return { ok: true, message: `${r.code} deleted.${card}` };
 }
 
 export async function remindDispatch(input: { id: string }): Promise<AssetResult> {
@@ -186,7 +198,7 @@ export async function saveAssetTiming(input: { remindHour: number; remindDays: n
   return { ok: true, message: "Assets reminder settings saved. Applies to all open dispatches." };
 }
 
-// ── Student lists (0076) ─────────────────────────────────────────────────────
+// ── Students on a dispatch (0078: per product line) ─────────────────────────
 // Reads go through the signed-in user's session (row rules: admins, or a ticked receiver of a dispatch that isn't
 // cancelled). Writes are single database functions that check who / when. Student details never go to Teams.
 
@@ -210,45 +222,89 @@ export async function getStudents(dispatchId: string): Promise<StudentsResult> {
   }
 }
 
-/** Upload / replace the list from the dispatch detail (full admins; the database checks). */
-export async function replaceStudents(input: { id: string; file: string | null; students: StudentIn[] }): Promise<AssetResult> {
-  await requireAppUser();
-  if (!UUID.test(input.id)) return { ok: false, error: "Unknown dispatch." };
-  const supabase = await createClient();
-  const { data, error } = await supabase.rpc("asset_replace_student_list", { p_id: input.id, p_file: input.file, p_students: input.students });
-  if (error) return refusal(error);
-  const r = data as { count: number; kept_marked: number; removed: number; replaced: boolean };
-  revalidate();
-  const n = (x: number, w: string) => `${x.toLocaleString("en-IN")} ${w}${x === 1 ? "" : "s"}`;
-  return {
-    ok: true, id: input.id,
-    message: r.replaced
-      ? `Student list replaced: ${n(r.count, "student")}. ${r.kept_marked.toLocaleString("en-IN")} kept their status, ${r.removed.toLocaleString("en-IN")} removed.`
-      : `Student list attached: ${n(r.count, "student")}.`,
-  };
-}
-
-/** Given / Not given / Undo for one or more students (a ticked receiver, once the SE team approved — 0077).
- *  Returns the changed rows so the screen updates without reloading the whole list. */
+/** Given / Not given / Undo for one or more students of ONE product line (a ticked receiver, once the SE team
+ *  approved — 0077). Returns the changed rows so the screen updates without reloading the whole list. */
 export async function markStudents(input: {
-  id: string; ids: string[]; status: "given" | "not_given" | null; remarks?: string; bulk?: boolean;
+  id: string; itemId: string; ids: string[]; status: "given" | "not_given" | null; remarks?: string; bulk?: boolean;
 }): Promise<{ ok: true; message: string; rows: StudentRow[]; names: Record<string, string> } | { ok: false; error: string }> {
   await requireAppUser();
-  if (!UUID.test(input.id) || !input.ids.every((x) => UUID.test(x))) return { ok: false, error: "Unknown student." };
+  if (!UUID.test(input.id) || !UUID.test(input.itemId) || !input.ids.every((x) => UUID.test(x))) return { ok: false, error: "Unknown student." };
   if (input.status !== null && input.status !== "given" && input.status !== "not_given") return { ok: false, error: "Unknown status." };
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("asset_mark_students", {
-    p_id: input.id, p_ids: input.ids, p_status: input.status, p_remarks: input.remarks ?? null, p_bulk: !!input.bulk,
+    p_id: input.id, p_item: input.itemId, p_ids: input.ids, p_status: input.status, p_remarks: input.remarks ?? null, p_bulk: !!input.bulk,
   });
   if (error) { const r = refusal(error); return r.ok ? { ok: false, error: "Couldn't save. Please try again." } : r; }
   const n = (data as { count: number }).count;
   const rows: StudentRow[] = [];
   for (let i = 0; i < input.ids.length; i += 200) {
-    const { data: part } = await supabase.from("asset_students")
-      .select("id, student_id, name, batch, status, remarks, marked_by, marked_at").in("id", input.ids.slice(i, i + 200));
+    const { data: part } = await supabase.from("asset_students").select(STUDENT_COLS).in("id", input.ids.slice(i, i + 200));
     rows.push(...((part ?? []) as StudentRow[]));
   }
   revalidate();
   const what = input.status === "given" ? "Given" : input.status === "not_given" ? "Not given" : "not marked";
   return { ok: true, rows, names: await withNames(rows), message: `${n.toLocaleString("en-IN")} student${n === 1 ? "" : "s"} marked ${what}.` };
+}
+
+// ── Saved student lists (0078) ───────────────────────────────────────────────
+// Full admins upload / delete (the database checks); full + read-only admins read (row rules).
+
+/** Save a list. rows = [NIAT ID, name, batch, university as written, product] — ~60 bytes each, so 20,000 rows fit
+ *  in one request (the server-action limit is 3 MB); one call, so the list is saved whole or not at all. The
+ *  database re-cleans the rows and re-checks every university. */
+export async function createStudentList(input: { name: string; file: string | null; rows: ListRowIn[] }): Promise<AssetResult> {
+  await requireAppUser();
+  if (!Array.isArray(input.rows)) return { ok: false, error: "The list isn't valid. Choose the CSV again." };
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("student_list_create", { p_name: input.name, p_file: input.file, p_rows: input.rows });
+  if (error) return refusal(error);
+  const r = data as { id: string; name: string; rows: number };
+  revalidatePath("/admin/assets");
+  return { ok: true, id: r.id, message: `"${r.name}" saved: ${r.rows.toLocaleString("en-IN")} row${r.rows === 1 ? "" : "s"}.` };
+}
+
+export async function deleteStudentList(input: { id: string }): Promise<AssetResult> {
+  await requireAppUser();
+  if (!UUID.test(input.id)) return { ok: false, error: "Unknown list." };
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("student_list_delete", { p_id: input.id });
+  if (error) return refusal(error);
+  const r = data as { name: string; used_by: number };
+  revalidate();
+  return { ok: true, message: `"${r.name}" deleted.${r.used_by ? ` The ${r.used_by} dispatch${r.used_by === 1 ? "" : "es"} using it keep their students and marks.` : ""}` };
+}
+
+export type ListRow = { niat_id: string; name: string; batch: string | null; university: string; product: string };
+/** A saved list's rows, for View (admins). */
+export async function getListRows(id: string): Promise<{ ok: true; rows: ListRow[] } | { ok: false; error: string }> {
+  await requireAppUser();
+  if (!UUID.test(id)) return { ok: false, error: "Unknown list." };
+  try {
+    const supabase = await createClient();
+    const rows: { niat_id: string; name: string; batch: string | null; university_id: string; product: string }[] = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await supabase.from("student_list_rows").select("niat_id, name, batch, university_id, product")
+        .eq("list_id", id).order("position").range(from, from + 999);
+      if (error) throw new Error(error.message);
+      rows.push(...((data ?? []) as typeof rows));
+      if (!data || data.length < 1000) break;
+    }
+    const { data: unis } = await supabase.from("universities").select("id, name").in("id", [...new Set(rows.map((r) => r.university_id))]);
+    const uniName = new Map((unis ?? []).map((u) => [u.id as string, u.name as string]));
+    return { ok: true, rows: rows.map((r) => ({ niat_id: r.niat_id, name: r.name, batch: r.batch, university: uniName.get(r.university_id) ?? "—", product: r.product })) };
+  } catch {
+    return { ok: false, error: "Couldn't load the list. Please try again." };
+  }
+}
+
+export type ListMatch = { product: string; students: number; earlier: number; codes: string[] };
+/** The dispatch form's product choices for a list + university: students per product, and how many are already on
+ *  an earlier dispatch (not this one) with those dispatches' codes. */
+export async function getListMatches(input: { listId: string; universityId: string; dispatchId?: string | null }): Promise<{ ok: true; matches: ListMatch[] } | { ok: false; error: string }> {
+  await requireAppUser();
+  if (!UUID.test(input.listId) || !UUID.test(input.universityId) || (input.dispatchId && !UUID.test(input.dispatchId))) return { ok: false, error: "Unknown list." };
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("student_list_matches", { p_list: input.listId, p_university: input.universityId, p_dispatch: input.dispatchId ?? null });
+  if (error) return { ok: false, error: "Couldn't load the list's products. Please try again." };
+  return { ok: true, matches: (data ?? []) as ListMatch[] };
 }

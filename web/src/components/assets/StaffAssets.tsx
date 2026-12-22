@@ -38,7 +38,7 @@ export function StaffDispatch({
         )}
         <div className="mt-6">
           {!canAck && <ItemsSection row={row} urls={urls} defaultOpen={false} remarksLabel="Remarks" />}
-          <StudentsSection row={row} isAdmin={asAdmin} canManage={false} canMark={canMark} onToast={show} />
+          <StudentsSection row={row} isAdmin={asAdmin} canMark={canMark} onToast={show} />
         </div>
       </div>
       <Toast t={toast} onClose={clear} />

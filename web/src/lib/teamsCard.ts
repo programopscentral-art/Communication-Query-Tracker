@@ -339,7 +339,7 @@ function buildSentBackCard(d: EventCardInput, m: ReturnType<typeof mentions>, ti
 }
 
 // ── Assets (0074) ────────────────────────────────────────────────────────────
-export type AssetCardKind = "created" | "added" | "reminder" | "escalation" | "manual" | "sent_back" | "cancelled";
+export type AssetCardKind = "created" | "added" | "reminder" | "escalation" | "manual" | "sent_back" | "cancelled" | "withdrawn";
 
 export function assetUrl(universityCode: string, dispatchId: string): string {
   return `${APP_URL}/u/${encodeURIComponent(universityCode)}/assets?d=${encodeURIComponent(dispatchId)}`;
@@ -378,6 +378,7 @@ export function buildAssetCard(d: AssetCardInput) {
       : `⚠️ ${d.code} not confirmed`,
     sent_back: `↩️ ${d.code} sent back — please check and resubmit`,
     cancelled: `🚫 ${d.code} cancelled`,
+    withdrawn: `🚫 ${d.code} withdrawn`,
   };
   const ask: Record<AssetCardKind, string> = {
     created: "these materials have been dispatched to you. When they arrive, confirm what came (with photos) on PingBoard → Assets.",
@@ -387,6 +388,7 @@ export function buildAssetCard(d: AssetCardInput) {
     escalation: `this dispatch still isn't confirmed${plainText(d.receivers) ? ` by ${plainText(d.receivers)}` : ""}. Please make sure it is confirmed on PingBoard → Assets.`,
     sent_back: "the Student Engagement team sent your confirmation back. Please fix it as the remarks say and press Resubmit on PingBoard → Assets.",
     cancelled: "this dispatch has been cancelled — nothing to confirm.",
+    withdrawn: "the Student Engagement team has withdrawn this dispatch — nothing to confirm, and no more reminders.",
   };
   const facts = [
     { title: "Dispatch", value: d.code },
@@ -415,5 +417,5 @@ export function buildAssetCard(d: AssetCardInput) {
       wrap: true,
     });
   }
-  return message(body, d.kind === "cancelled" ? [] : [{ type: "Action.OpenUrl", title: "Open Assets", url: assetUrl(d.universityCode, d.dispatchId) }], m.entities);
+  return message(body, d.kind === "cancelled" || d.kind === "withdrawn" ? [] : [{ type: "Action.OpenUrl", title: "Open Assets", url: assetUrl(d.universityCode, d.dispatchId) }], m.entities);
 }

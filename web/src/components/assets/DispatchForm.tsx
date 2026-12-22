@@ -1,13 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { getStudents, saveDispatch } from "@/app/assets-actions";
-import { parsedSummary, type ParsedList, type StudentIn } from "@/lib/studentCsv";
+import { getListMatches, saveDispatch, type ListMatch } from "@/app/assets-actions";
+import { autoMatch } from "@/lib/studentCsv";
 import {
-  CONDITIONS, days, formProblem, hourLabel, isBlankLine, isPoc, istToday, slotOf, sortReceivers, splitLine,
+  CONDITIONS, NO_STUDENTS, days, formProblem, hourLabel, isBlankLine, isPoc, istToday, slotOf, sortReceivers, splitLine, studentProblem,
   type AssetTiming, type Condition, type ItemLine, type Receiver,
 } from "@/lib/assets";
-import { CsvButton, Label, PhotoPicker, downloadTemplate, pillBtn, type PickedPhoto } from "./AssetBits";
+import { Label, PhotoPicker, type PickedPhoto } from "./AssetBits";
 
 export type FormInit = {
   id?: string;
@@ -25,27 +25,40 @@ export type FormInit = {
   receipt_photos: PickedPhoto[];
   receivers: string[];
   items: Omit<ItemLine, "key">[];
-  /** 0076: "No students for this dispatch", and the list already attached (edit). */
+  /** Students (0078): "No students for this dispatch", or the saved list (id; "" = none picked). On edit, the name
+   *  of a list that has since been deleted (it has to be picked again). */
   noStudents: boolean;
-  existingList: { count: number; file: string | null } | null;
+  listId: string;
+  deletedListName?: string | null;
 };
+/** A saved list as the form's dropdown needs it: rows / products per university. */
+export type PickerList = { id: string; name: string; counts: { university_id: string; product: string; students: number }[] };
 
-export const emptyLine = (): Omit<ItemLine, "key"> => ({ name: "", category: "", asset_tag: "", serial: "", qty: "1", condition: "New", remarks: "" });
+export const emptyLine = (): Omit<ItemLine, "key"> => ({
+  name: "", category: "", asset_tag: "", serial: "", qty: "1", condition: "New", remarks: "", match: "", onlyNew: false, auto: false,
+});
 export const blankForm = (): FormInit => ({
   university_id: "", event_name: "", origin: "Hyderabad", dispatch_date: istToday(), courier: "", tracking_id: "", tracking_url: "",
   expected_delivery: "", note: "", packed_photos: [], receipt_photos: [], receivers: [], items: [emptyLine()],
-  noStudents: false, existingList: null,
+  noStudents: false, listId: "",
 });
 
 let keySeq = 0;
 const newKey = () => `l${++keySeq}`;
+const nf = (x: number) => x.toLocaleString("en-IN");
+const SEP = "\u0001";
+/** Students a line gets: only-new → those not on an earlier dispatch. */
+const chosenCount = (m: ListMatch | undefined, onlyNew: boolean) => (m ? (onlyNew && m.earlier > 0 ? m.students - m.earlier : m.students) : 0);
+/** Default for a product: only new students when some were sent before and some are left. */
+const defaultOnlyNew = (m: ListMatch) => m.earlier > 0 && m.students - m.earlier > 0;
 
 export function DispatchForm({
-  init, universities, staffByUni, timing, suggestions, nextCode, onClose, onSaved, onError,
+  init, universities, staffByUni, lists, timing, suggestions, nextCode, onClose, onSaved, onError,
 }: {
   init: FormInit;
   universities: { id: string; name: string }[];
   staffByUni: Record<string, Receiver[]>;
+  lists: PickerList[];
   timing: AssetTiming;
   suggestions: { events: string[]; couriers: string[]; categories: string[]; products: string[] };
   nextCode: string;
@@ -57,47 +70,75 @@ export function DispatchForm({
   const [f, setF] = useState(() => ({ ...init, items: init.items.map((i) => ({ ...i, key: newKey() })) }));
   const [pending, start] = useTransition();
   const top = useRef<HTMLDivElement>(null);
-  // Students (0076): a new upload, or the list already attached (edit) until it's removed / replaced.
-  const [upload, setUpload] = useState<{ p: ParsedList; file: string } | null>(null);
-  const [existing, setExisting] = useState(init.existingList);
-  const [existingRows, setExistingRows] = useState<StudentIn[] | null>(null);
-  const [noStudents, setNoStudents] = useState(init.noStudents);
   const [tried, setTried] = useState(false);
-  const hasStudents = !!upload || !!existing;
-  const listChanged = !!upload || (!!init.existingList && !existing);
-  const studentsBad = tried && !hasStudents && !noStudents;
-  useEffect(() => {
-    if (!init.id || !init.existingList) return;
-    let alive = true;
-    getStudents(init.id).then((r) => {
-      if (alive && r.ok) setExistingRows(r.students.slice(0, 3).map((x) => ({ student_id: x.student_id, name: x.name, batch: x.batch ?? "" })));
-    });
-    return () => { alive = false; };
-  }, [init.id, init.existingList]);
+  // The picked list's products for this university, keyed by list + university (null = not loaded / no list).
+  const [loaded, setLoaded] = useState<{ key: string; matches: ListMatch[] | null } | null>(null);
+  const matchKey = f.listId && f.university_id && !f.noStudents ? `${f.listId}|${f.university_id}` : "";
+  const matches = matchKey && loaded?.key === matchKey ? loaded.matches : null;
+  const loadingMatches = !!matchKey && loaded?.key !== matchKey;
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
   const staff = useMemo(() => sortReceivers(staffByUni[f.university_id] ?? []), [staffByUni, f.university_id]);
   // On edit, someone ticked earlier who is no longer active staff there is still shown (so they can be unticked).
   const tickedOutside = f.receivers.filter((id) => !staff.some((s) => s.boa_id === id));
+  const uniName = universities.find((u) => u.id === f.university_id)?.name ?? "";
+
+  // Load the list's products whenever the list / university changes; auto-match lines nobody chose yet.
+  useEffect(() => {
+    if (!matchKey) return;
+    const [listId, universityId] = matchKey.split("|");
+    let alive = true;
+    getListMatches({ listId, universityId, dispatchId: init.id ?? null }).then((r) => {
+      if (!alive) return;
+      if (!r.ok) { setLoaded({ key: matchKey, matches: null }); onError(r.error); return; }
+      setLoaded({ key: matchKey, matches: r.matches });
+      setF((x) => ({ ...x, items: x.items.map((l) => rematch(l, r.matches)) }));
+    });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [matchKey, init.id]);
 
   function chooseUniversity(id: string) {
     const list = staffByUni[id] ?? [];
-    setF((x) => ({ ...x, university_id: id, receivers: list.filter(isPoc).map((s) => s.boa_id) }));
+    setF((x) => ({ ...x, university_id: id, receivers: list.filter(isPoc).map((s) => s.boa_id), listId: "", items: x.items.map(clearMatch) }));
   }
-  const setLine = (key: string, patch: Partial<ItemLine>) => set("items", f.items.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  function pickList(id: string) {
+    setF((x) => ({ ...x, listId: id, items: x.items.map(clearMatch) }));
+  }
+  const setLine = (key: string, patch: Partial<ItemLine>) =>
+    setF((x) => ({ ...x, items: x.items.map((l) => (l.key === key ? (patch.name !== undefined && matches ? rematch({ ...l, ...patch }, matches) : { ...l, ...patch }) : l)) }));
+
+  const problem = tried ? studentProblem({ listId: f.listId, noStudents: f.noStudents, items: f.items }) : null;
+  const unmatched = (matches ?? []).filter((m) => !f.items.some((l) => l.match === m.product));
+
+  function addFromList() {
+    setF((x) => ({
+      ...x,
+      items: [
+        ...x.items.filter((l) => !isBlankLine(l)),
+        ...unmatched.map((m) => {
+          const onlyNew = defaultOnlyNew(m);
+          return { ...emptyLine(), key: newKey(), name: m.product, qty: String(Math.max(1, chosenCount(m, onlyNew))), match: m.product, onlyNew };
+        }),
+      ],
+    }));
+  }
 
   function submit() {
     setTried(true);
-    const problem = formProblem({ ...f, hasStudents, noStudents });
-    if (problem) return onError(problem);
+    const p = formProblem({ ...f, listId: f.listId });
+    if (p) return onError(p);
     start(async () => {
       const r = await saveDispatch({
         id: f.id,
         university_id: f.university_id, event_name: f.event_name, origin: f.origin, dispatch_date: f.dispatch_date, courier: f.courier,
         tracking_id: f.tracking_id, tracking_url: f.tracking_url, expected_delivery: f.expected_delivery, note: f.note,
-        packed_photos: f.packed_photos.map((p) => p.path), receipt_photos: f.receipt_photos.map((p) => p.path), receivers: f.receivers,
-        items: f.items.filter((l) => !isBlankLine(l)).map((l) => ({ name: l.name, category: l.category, asset_tag: l.asset_tag, serial: l.serial, qty: l.qty, condition: l.condition, remarks: l.remarks })),
-        no_students: noStudents && !hasStudents,
-        ...(listChanged ? { students: upload ? upload.p.students : [], student_file: upload?.file ?? null } : {}),
+        packed_photos: f.packed_photos.map((x) => x.path), receipt_photos: f.receipt_photos.map((x) => x.path), receivers: f.receivers,
+        no_students: f.noStudents,
+        student_list_id: f.noStudents ? null : f.listId || null,
+        items: f.items.filter((l) => !isBlankLine(l)).map((l) => ({
+          name: l.name, category: l.category, asset_tag: l.asset_tag, serial: l.serial, qty: l.qty, condition: l.condition, remarks: l.remarks,
+          ...(f.noStudents || !l.match ? {} : { student_product: l.match === NO_STUDENTS ? null : l.match, only_new: l.onlyNew }),
+        })),
       });
       if (r.ok) onSaved(r.message, r.id);
       else onError(r.error);
@@ -207,13 +248,43 @@ export function DispatchForm({
 
         <div className="sm:col-span-2">
           <Label>Students who receive these items</Label>
-          <StudentsBox
-            upload={upload} existing={existing} existingRows={existingRows} noStudents={noStudents} bad={studentsBad}
-            linkedTo={linkedText(universities.find((u) => u.id === f.university_id)?.name, f.event_name)}
-            onUpload={(p, file) => { setUpload({ p, file }); setNoStudents(false); }}
-            onRemove={() => { setUpload(null); setExisting(null); }}
-            onNoStudents={setNoStudents}
-            onError={onError} />
+          <div className={`mt-1.5 rounded-2xl border bg-canvas p-4 ${problem?.box ? "border-red-400 ring-2 ring-red-200" : "border-line"}`}>
+            {!f.university_id ? (
+              <p className="font-ui text-sm text-muted">Pick the university first.</p>
+            ) : (
+              <>
+                <ListPicker lists={lists} universityId={f.university_id} universityName={uniName} value={f.listId}
+                  disabled={f.noStudents} deletedName={f.listId ? null : init.deletedListName ?? null} onChange={pickList} />
+
+                {f.listId && !f.noStudents && (
+                  loadingMatches && !matches ? (
+                    <p className="mt-3 font-ui text-sm text-muted">Loading the list&rsquo;s products…</p>
+                  ) : matches && (
+                    <div className="mt-3 space-y-2">
+                      {f.items.filter((l) => l.name.trim()).map((l) => (
+                        <MatchRow key={l.key} line={l} matches={matches} bad={!!problem?.lines.includes(l.key)}
+                          onChange={(patch) => setLine(l.key, { ...patch, auto: false })} />
+                      ))}
+                      {!f.items.some((l) => l.name.trim()) && <p className="font-ui text-sm text-muted">Name a product above, or add the list&rsquo;s products.</p>}
+                      {unmatched.length > 0 && (
+                        <button type="button" onClick={addFromList}
+                          className="rounded-full border border-accent/50 bg-white px-3.5 py-2 text-left font-ui text-xs font-semibold text-accent hover:bg-accent-soft">
+                          + Add {unmatched.length} product{unmatched.length === 1 ? "" : "s"} from the list ({unmatched.map((m) => m.product).join(", ")})
+                        </button>
+                      )}
+                    </div>
+                  )
+                )}
+
+                <label className="mt-3 flex cursor-pointer items-center gap-2 font-ui text-sm text-ink">
+                  <input type="checkbox" className="accent-[#ff7300]" checked={f.noStudents}
+                    onChange={(e) => setF((x) => ({ ...x, noStudents: e.target.checked, listId: e.target.checked ? "" : x.listId, items: e.target.checked ? x.items.map(clearMatch) : x.items }))} />
+                  No students for this dispatch (e.g. cameras that come back)
+                </label>
+              </>
+            )}
+            {problem && <p className="mt-2 font-ui text-xs text-danger">{problem.message}</p>}
+          </div>
         </div>
 
         <PhotoPicker scope="se" label="Courier receipt photo (optional, up to 3)" value={f.receipt_photos} onChange={(v) => set("receipt_photos", v)} />
@@ -237,6 +308,15 @@ export function DispatchForm({
   );
 }
 
+const clearMatch = <T extends Omit<ItemLine, "key">>(l: T): T => ({ ...l, match: "", onlyNew: false, auto: false });
+/** Auto-match a line nobody chose (or that was auto-matched before its name changed). */
+function rematch<T extends Omit<ItemLine, "key">>(l: T, matches: ListMatch[]): T {
+  if (l.match && !l.auto) return l;
+  const p = autoMatch(l.name, matches.map((m) => m.product));
+  const m = matches.find((x) => x.product === p);
+  return m ? { ...l, match: m.product, onlyNew: defaultOnlyNew(m), auto: true } : { ...l, match: "", onlyNew: false, auto: false };
+}
+
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label className="block min-w-0">
@@ -246,65 +326,77 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
-function linkedText(university: string | undefined, event: string): string {
-  const parts = [university || "the university", event.trim()].filter(Boolean);
-  return `Linked to ${parts.join(", ")} and every product above.`;
+/** "Saved student list" dropdown: only lists with rows for the university. */
+function ListPicker({
+  lists, universityId, universityName, value, disabled, deletedName, onChange,
+}: {
+  lists: PickerList[]; universityId: string; universityName: string; value: string; disabled: boolean; deletedName: string | null;
+  onChange: (id: string) => void;
+}) {
+  const options = lists.flatMap((l) => {
+    const mine = l.counts.filter((c) => c.university_id === universityId);
+    const rows = mine.reduce((t, c) => t + c.students, 0);
+    return rows ? [{ id: l.id, label: `${l.name} · ${nf(rows)} ${universityName} row${rows === 1 ? "" : "s"} · ${mine.length} product${mine.length === 1 ? "" : "s"}` }] : [];
+  });
+  return (
+    <div>
+      <Label>Saved student list</Label>
+      {deletedName && !disabled && (
+        <p className="mt-1 font-ui text-xs text-amber-800">The list &ldquo;{deletedName}&rdquo; was deleted. Pick another list to save changes, or tick &ldquo;No students for this dispatch&rdquo;.</p>
+      )}
+      {options.length ? (
+        <select className="filter-input mt-1 w-full" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} aria-label="Saved student list">
+          <option value="">Choose a list…</option>
+          {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+        </select>
+      ) : (
+        <div className="mt-1 font-ui text-sm">
+          <p className="text-ink">No saved list has {universityName} students</p>
+          <p className="text-xs text-muted">Upload one under Student lists (top of the Assets page).</p>
+        </div>
+      )}
+    </div>
+  );
 }
 
-function StudentsBox({
-  upload, existing, existingRows, noStudents, bad, linkedTo, onUpload, onRemove, onNoStudents, onError,
-}: {
-  upload: { p: ParsedList; file: string } | null;
-  existing: { count: number; file: string | null } | null;
-  existingRows: StudentIn[] | null;
-  noStudents: boolean;
-  bad: boolean;
-  linkedTo: string;
-  onUpload: (p: ParsedList, file: string) => void;
-  onRemove: () => void;
-  onNoStudents: (v: boolean) => void;
-  onError: (m: string) => void;
+/** One product line → a list product (or none), with the split-shipment choice. */
+function MatchRow({ line, matches, bad, onChange }: {
+  line: ItemLine; matches: ListMatch[]; bad: boolean; onChange: (patch: Partial<ItemLine>) => void;
 }) {
-  const rows = upload ? upload.p.students.slice(0, 3) : existingRows ?? [];
-  const total = upload ? upload.p.students.length : existing?.count ?? 0;
-  if (upload || existing) {
-    const line = upload ? parsedSummary(upload.p, upload.file)
-      : `${existing!.count.toLocaleString("en-IN")} student${existing!.count === 1 ? "" : "s"}${existing!.file ? ` from ${existing!.file}` : ""}`;
-    return (
-      <div className="mt-1.5 rounded-2xl border border-green-200 bg-green-50 p-4">
-        <p className="font-ui text-sm text-green-900"><span className="font-semibold">{line}.</span> {linkedTo}</p>
-        {rows.length > 0 && (
-          <div className="mt-3 overflow-x-auto">
-            <table className="w-full min-w-[420px] font-ui text-sm">
-              <thead className="text-left text-[10px] uppercase tracking-wider text-green-900/70">
-                <tr><th className="py-1 pr-3">Student ID</th><th className="py-1 pr-3">Name</th><th className="py-1">Batch</th></tr>
-              </thead>
-              <tbody className="text-green-950">
-                {rows.map((x) => <tr key={x.student_id}><td className="py-1 pr-3">{x.student_id}</td><td className="py-1 pr-3">{x.name}</td><td className="py-1">{x.batch || "—"}</td></tr>)}
-              </tbody>
-            </table>
-          </div>
-        )}
-        {total > rows.length && rows.length > 0 && <p className="mt-1 font-ui text-xs text-green-900/80">…and {(total - rows.length).toLocaleString("en-IN")} more</p>}
-        <div className="mt-3 flex flex-wrap gap-2">
-          <CsvButton label="Replace CSV" onParsed={onUpload} onError={onError} />
-          <button type="button" onClick={onRemove} className="rounded-full border border-red-200 bg-white px-3.5 py-2 font-ui text-xs font-semibold text-danger hover:bg-red-50">Remove</button>
-        </div>
-      </div>
-    );
-  }
+  const m = matches.find((x) => x.product === line.match);
+  const value = !line.match ? "" : line.match === NO_STUDENTS ? NO_STUDENTS : `${line.match}${SEP}${line.onlyNew && m && m.earlier > 0 ? "new" : "all"}`;
+  const n = chosenCount(m, line.onlyNew);
+  const qty = Number(line.qty);
   return (
-    <div className={`mt-1.5 rounded-2xl border bg-canvas p-4 ${bad ? "border-red-400 ring-2 ring-red-200" : "border-line"}`}>
-      <div className="flex flex-wrap items-center gap-2">
-        <CsvButton label="Upload student CSV" primary onParsed={onUpload} onError={onError} />
-        <button type="button" className={pillBtn} onClick={downloadTemplate}>CSV template</button>
-        <span className="font-ui text-xs text-muted">Columns: Name, Student ID, Batch</span>
+    <div className={`grid items-start gap-2 rounded-xl border bg-white p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] ${bad ? "border-red-400 ring-2 ring-red-200" : "border-line"}`}>
+      <p className="pt-2 font-ui text-sm font-semibold text-ink">{line.name.trim()}</p>
+      <div>
+        <select className="filter-input w-full" value={value} aria-label={`Students for ${line.name.trim()}`}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (!v) onChange({ match: "", onlyNew: false });
+            else if (v === NO_STUDENTS) onChange({ match: NO_STUDENTS, onlyNew: false });
+            else { const [p, mode] = v.split(SEP); onChange({ match: p, onlyNew: mode === "new" }); }
+          }}>
+          <option value="">Choose…</option>
+          {matches.flatMap((x) => (x.earlier > 0
+            ? [
+              ...(x.students - x.earlier > 0 ? [<option key={`${x.product}n`} value={`${x.product}${SEP}new`}>{x.product} · only students not on an earlier dispatch ({nf(x.students - x.earlier)})</option>] : []),
+              <option key={`${x.product}a`} value={`${x.product}${SEP}all`}>{x.product} · all {nf(x.students)} students</option>,
+            ]
+            : [<option key={x.product} value={`${x.product}${SEP}all`}>{x.product} · {nf(x.students)} student{x.students === 1 ? "" : "s"}</option>]))}
+          <option value={NO_STUDENTS}>No students for this product</option>
+        </select>
+        {m && (
+          <p className="mt-1 font-ui text-xs text-muted">
+            {nf(n)} student{n === 1 ? "" : "s"}
+            {Number.isInteger(qty) && qty !== n && <span className="text-amber-700"> · quantity is {nf(qty)}</span>}
+          </p>
+        )}
+        {m && !line.onlyNew && m.earlier > 0 && (
+          <p className="mt-0.5 font-ui text-xs font-semibold text-danger">Already on {m.codes.join(", ")} for {m.product}.</p>
+        )}
       </div>
-      <label className="mt-3 flex cursor-pointer items-center gap-2 font-ui text-sm text-ink">
-        <input type="checkbox" className="accent-[#ff7300]" checked={noStudents} onChange={(e) => onNoStudents(e.target.checked)} />
-        No students for this dispatch (e.g. cameras that come back)
-      </label>
-      {bad && <p className="mt-2 font-ui text-xs text-danger">Upload the student CSV, or tick &ldquo;No students for this dispatch&rdquo;.</p>}
     </div>
   );
 }
