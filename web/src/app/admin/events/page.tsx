@@ -15,10 +15,10 @@ import { loadNudgeSettings } from "@/lib/eventNudges";
 import { periodLabel } from "@/lib/events";
 import { fmtIST } from "@/lib/format";
 import {
-  parseListFilters, anyListFilter, matchesListFilters, listFilterOptions, listFilterPairs, withAll, fmtOptDay, LF, LF_PARAMS,
+  parseListFilters, anyListFilter, matchesListFilters, listFilterOptions, listFilterPairs, withAll, fmtOptDay, LF, LF_PARAMS, STATUS_FILTER_LABEL,
 } from "@/lib/eventListFilters";
 
-// Toolbar: the month + four dropdowns (Date, University, Event type, Conducted by · CMA — cf_*, lib/eventListFilters).
+// Toolbar: the month + five dropdowns (Date, University, Event type, Conducted by · CMA, Report status — cf_*, lib/eventListFilters).
 // Old ?uni= / ?status= / ?q= / ?zoho= links are ignored.
 type SP = { month?: string; created?: string; deleted?: string; missing?: string }
   & Record<string, string | string[] | undefined>; // + the dropdowns (cf_*)
@@ -65,8 +65,8 @@ export default async function AdminEvents({ searchParams }: { searchParams: Prom
   ]);
 
   // Dropdowns: `events` = the month's rows (the options + counts and the "of N"), `shown` = after the dropdowns.
-  const shown = events.filter((e) => matchesListFilters(e, lf));
-  const lfOpts = listFilterOptions(events, month);
+  const shown = events.filter((e) => matchesListFilters(e, lf, cutoff));
+  const lfOpts = listFilterOptions(events, month, cutoff);
 
   // Export link carries the month + dropdowns → it exports only the rows shown.
   const exportParams = new URLSearchParams(
@@ -217,6 +217,8 @@ export default async function AdminEvents({ searchParams }: { searchParams: Prom
           options={withAll("All universities", lfOpts.uni, lf.uni, (c) => (unis ?? []).find((u) => u.code === c)?.name ?? c)} />
         <ParamSelect param={LF.type} label="Event type" current={lf.type} options={withAll("All types", lfOpts.type, lf.type)} />
         <ParamSelect param={LF.by} label="Conducted by · CMA" current={lf.by} options={withAll("All", lfOpts.by, lf.by)} />
+        <ParamSelect param={LF.status} label="Report status" current={lf.status}
+          options={withAll("All report statuses", lfOpts.status, lf.status, (s) => STATUS_FILTER_LABEL[s] ?? s)} />
         {lfAny && (
           <Link href={`/admin/events?month=${month}${missingOnly ? "&missing=1" : ""}`} className="font-ui text-sm text-muted hover:text-ink">Clear filters</Link>
         )}

@@ -1,7 +1,7 @@
 import * as XLSX from "xlsx";
 import { requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { applyEventFilters } from "@/lib/eventQueries";
+import { applyEventFilters, loadOverdueCutoff } from "@/lib/eventQueries";
 import { fmtEventDate, periodLabel, reportStatus, REPORT_STATUS_LABEL, REPORT_TOTAL, SUBMIT_REPORT_TOTAL, type ReportRow } from "@/lib/events";
 import { fmtIST } from "@/lib/format";
 import { ALL_BATCHES } from "@/lib/batches";
@@ -120,7 +120,8 @@ export async function GET(req: Request) {
     rows.push(...((data ?? []) as unknown as Row[]));
     if (!data || data.length < 1000) break;
   }
-  rows.splice(0, rows.length, ...rows.filter((r) => matchesListFilters(r as unknown as FilterableEvent, lf)));
+  const cutoff = lf.status === "overdue" ? await loadOverdueCutoff(supabase) : "";
+  rows.splice(0, rows.length, ...rows.filter((r) => matchesListFilters(r as unknown as FilterableEvent, lf, cutoff)));
 
   const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? url.origin).replace(/\/$/, "");
   // Who submitted / reviewed each report (names of the people, read once).

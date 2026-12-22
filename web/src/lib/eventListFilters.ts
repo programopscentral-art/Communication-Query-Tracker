@@ -4,15 +4,27 @@
 // The options (with counts) come from the selected month's events — the rows the page's query already returns
 // (row rules decide: concealed universities never appear). No database change.
 
-export type ListFilters = { date: string; uni: string; type: string; by: string };
-export const LF = { date: "cf_date", uni: "cf_uni", type: "cf_type", by: "cf_by" } as const;
+import { reportStatus, REPORT_STATUS_LABEL, type ReportRow, type ReportStatus } from "@/lib/events";
+
+export type ListFilters = { date: string; uni: string; type: string; by: string; status: string };
+export const LF = { date: "cf_date", uni: "cf_uni", type: "cf_type", by: "cf_by", status: "cf_status" } as const;
 export const LF_PARAMS = Object.values(LF) as string[];
 
-export type FilterableEvent = {
+export type FilterableEvent = ReportRow & {
   event_date: string | null; event_end_date: string | null; event_last_day: string | null;
   universities: { name: string; code: string } | null;
   subcategory: string | null; conducted_by: string | null; cma_assigned: string | null;
+  report_done: boolean; sheet_missing_since: string | null;
 };
+
+// ── Report status (the badge in the Report column, + "Overdue" = the red pill) ──
+/** Dropdown order: older events (6 key fields), new events (Submit + approval), then Overdue. */
+const STATUS_ORDER: ReportStatus[] = ["pending", "partial", "complete", "not_submitted", "submitted", "sent_back", "approved"];
+export const STATUS_FILTER_LABEL: Record<string, string> = { ...REPORT_STATUS_LABEL, overdue: "Overdue" };
+const STATUS_VALUES = new Set<string>([...STATUS_ORDER, "overdue"]);
+/** Same rule as isOverdue() in lib/eventQueries (not done, last day on/before the cutoff, still in the sheet). */
+const overdue = (e: FilterableEvent, cutoff: string) =>
+  !!cutoff && !e.report_done && !!e.event_last_day && e.event_last_day <= cutoff && !e.sheet_missing_since;
 
 const clean = (s: string | null | undefined, max = 200) => (s ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 const isDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
@@ -22,10 +34,14 @@ const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v
 export function parseListFilters(src: URLSearchParams | Record<string, string | string[] | undefined>): ListFilters {
   const get = (k: string) => (src instanceof URLSearchParams ? src.get(k) : first(src[k])) ?? "";
   const date = clean(get(LF.date));
-  return { date: isDay(date) ? date : "", uni: clean(get(LF.uni)), type: clean(get(LF.type)), by: clean(get(LF.by)) };
+  const status = clean(get(LF.status), 30);
+  return {
+    date: isDay(date) ? date : "", uni: clean(get(LF.uni)), type: clean(get(LF.type)), by: clean(get(LF.by)),
+    status: STATUS_VALUES.has(status) ? status : "",
+  };
 }
 
-export const anyListFilter = (f: ListFilters) => !!(f.date || f.uni || f.type || f.by);
+export const anyListFilter = (f: ListFilters) => !!(f.date || f.uni || f.type || f.by || f.status);
 
 /** cf_* pairs for a URL (only what is set). */
 export function listFilterPairs(f: ListFilters): [string, string][] {
@@ -46,7 +62,9 @@ export const byCma = (e: Pick<FilterableEvent, "conducted_by" | "cma_assigned">)
   [clean(e.conducted_by), clean(e.cma_assigned)].filter(Boolean).join(" · ");
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
-export function matchesListFilters(e: FilterableEvent, f: ListFilters): boolean {
+/** `cutoff` = loadOverdueCutoff() — needed only for the "Overdue" status. */
+export function matchesListFilters(e: FilterableEvent, f: ListFilters, cutoff = ""): boolean {
+  if (f.status === "overdue" ? !overdue(e, cutoff) : f.status && reportStatus(e) !== f.status) return false;
   if (f.date) {
     const s = eventSpan(e);
     if (!s || f.date < s[0] || f.date > s[1]) return false; // the event's date range includes that date
@@ -66,7 +84,13 @@ const addDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86400000).
 const byName = (a: string, b: string) => a.localeCompare(b, "en", { sensitivity: "base" });
 
 /** `month` = "YYYY-MM" (dates outside it are left out) or "all". */
-export function listFilterOptions(rows: FilterableEvent[], month: string): { date: Opt[]; uni: Opt[]; type: Opt[]; by: Opt[] } {
+export function listFilterOptions(rows: FilterableEvent[], month: string, cutoff = ""): { date: Opt[]; uni: Opt[]; type: Opt[]; by: Opt[]; status: Opt[] } {
+  const statuses = new Map<string, number>();
+  for (const r of rows) {
+    const st = reportStatus(r);
+    statuses.set(st, (statuses.get(st) ?? 0) + 1);
+    if (overdue(r, cutoff)) statuses.set("overdue", (statuses.get("overdue") ?? 0) + 1);
+  }
   const dates = new Map<string, number>();
   const unis = new Map<string, { name: string; n: number }>();
   const types = new Map<string, { label: string; n: number }>();
@@ -93,6 +117,8 @@ export function listFilterOptions(rows: FilterableEvent[], month: string): { dat
     uni: [...unis].sort((a, b) => byName(a[1].name, b[1].name)).map(([code, u]) => ({ value: code, label: `${u.name} (${u.n})` })),
     type: [...types.values()].sort((a, b) => byName(a.label, b.label)).map((t) => ({ value: t.label, label: `${t.label} (${t.n})` })),
     by: [...bys.values()].sort((a, b) => byName(a.label, b.label)).map((t) => ({ value: t.label, label: `${t.label} (${t.n})` })),
+    status: [...STATUS_ORDER, "overdue"].filter((s) => statuses.get(s))
+      .map((s) => ({ value: s, label: `${STATUS_FILTER_LABEL[s]} (${statuses.get(s)})` })),
   };
 }
 
