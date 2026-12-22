@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { parseRange, parseFilters, resolveFilters, loadUniversityCounts, sumRows, type UniRow } from "@/lib/overview";
 
 // Export the Overview "By university" table as Excel or CSV — the same rows, columns, publish-date
-// range and filters (university, channel, status, created by) the Overview page shows (same loader,
+// range and filters (university, channels, category, status, created by) the Overview page shows (same loader,
 // lib/overview.ts), plus an "All universities" totals row. Read-only: full admins and read-only admins may export.
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -35,7 +35,7 @@ export async function GET(req: Request) {
   const supabase = await createClient();
   const filters = await resolveFilters(
     supabase,
-    parseFilters({ uni: sp.get("uni"), channel: sp.get("channel"), status: sp.get("status"), by: sp.get("by") }),
+    parseFilters({ uni: sp.get("uni"), channel: sp.getAll("channel"), category: sp.get("category"), status: sp.get("status"), by: sp.get("by") }),
   );
 
   const { rows: list, error } = await loadUniversityCounts(supabase, range, filters);

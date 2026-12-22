@@ -2,7 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { dateWindow, istDateISO } from "@/lib/time";
 
-// Admin Overview — the publish-date range, the filters (university, channel, status, created by) and the
+// Admin Overview — the publish-date range, the filters (university, channels, category, status, created by) and the
 // per-university counts, shared by the page and its Excel / CSV export so the export always matches the
 // screen. IST calendar days, same day boundaries as the Schedule page (lib/time.ts). Row rules apply as
 // everywhere: archived posts (before go-live) and concealed universities are left out.
@@ -141,15 +141,27 @@ export const STATUS_OPTIONS: { value: string; label: string }[] = [
 ];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** What the URL asks for (?uni=<code>&channel=…&status=…&by=<user id>); invalid values are ignored ("All"). */
-export type FilterParams = { uni: string | null; channel: string | null; status: string | null; by: string | null };
+/** What the URL asks for (?uni=<code>&channel=…&channel=…&category=…&status=…&by=<user id>); invalid values are
+ *  ignored ("All"). `channels`: any number of the 4 channels (a post matches if it has ANY of them); old links with
+ *  one ?channel= still work. */
+export type FilterParams = { uni: string | null; channels: string[]; category: string | null; status: string | null; by: string | null };
 
-export function parseFilters(sp: { uni?: string | null; channel?: string | null; status?: string | null; by?: string | null }): FilterParams {
+type Param = string | string[] | null | undefined;
+const one = (v: Param) => (Array.isArray(v) ? v[0] : v) ?? null;
+const many = (v: Param) => (Array.isArray(v) ? v : v ? [v] : []);
+
+export function parseFilters(sp: { uni?: Param; channel?: Param; category?: Param; status?: Param; by?: Param }): FilterParams {
+  const uni = one(sp.uni)?.trim();
+  const category = one(sp.category)?.trim();
+  const status = one(sp.status);
+  const by = one(sp.by);
+  const picked = new Set(many(sp.channel));
   return {
-    uni: sp.uni?.trim() ? sp.uni.trim() : null,
-    channel: sp.channel && CHANNEL_OPTIONS.includes(sp.channel) ? sp.channel : null,
-    status: sp.status && STATUS_OPTIONS.some((o) => o.value === sp.status) ? sp.status : null,
-    by: sp.by && UUID.test(sp.by) ? sp.by : null,
+    uni: uni ? uni : null,
+    channels: CHANNEL_OPTIONS.filter((c) => picked.has(c)), // list order, no duplicates, unknown values dropped
+    category: category ? category.slice(0, 200) : null,
+    status: status && STATUS_OPTIONS.some((o) => o.value === status) ? status : null,
+    by: by && UUID.test(by) ? by : null,
   };
 }
 
@@ -172,13 +184,15 @@ export async function resolveFilters(supabase: SupabaseClient, p: FilterParams):
   };
 }
 
-export const anyFilter = (f: FilterParams) => !!(f.uni || f.channel || f.status || f.by);
+export const anyFilter = (f: FilterParams) => !!(f.uni || f.channels.length || f.category || f.status || f.by);
 
-/** "University: NIU · Channel: Student App · Status: Overdue · Created by: …" — or "all universities, all channels". */
+/** "University: NIU · Channels: Student App, Parent App · Category: GRIT · Status: Overdue · Created by: …" — or
+ *  "all universities, all channels". */
 export function filtersText(f: OverviewFilters): string {
   const bits = [
     f.universityName && `University: ${f.universityName}`,
-    f.channel && `Channel: ${f.channel}`,
+    f.channels.length && `${f.channels.length === 1 ? "Channel" : "Channels"}: ${f.channels.join(", ")}`,
+    f.category && `Category: ${f.category}`,
     f.status && `Status: ${STATUS_OPTIONS.find((o) => o.value === f.status)?.label ?? f.status}`,
     f.by && `Created by: ${f.byName}`,
   ].filter(Boolean);
@@ -193,7 +207,8 @@ export function overviewQuery(r: OverviewRange, f: FilterParams): string {
     p.set("to", r.to);
   }
   if (f.uni) p.set("uni", f.uni);
-  if (f.channel) p.set("channel", f.channel);
+  for (const c of f.channels) p.append("channel", c);
+  if (f.category) p.set("category", f.category);
   if (f.status) p.set("status", f.status);
   if (f.by) p.set("by", f.by);
   return p.toString();
@@ -209,6 +224,22 @@ export async function loadCreators(supabase: SupabaseClient): Promise<{ id: stri
     }),
   );
   return out.filter((x): x is { id: string; name: string } => !!x).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Categories that live posts use (archived posts are hidden by the row rules), most used first, with counts — for
+ *  the Category filter. Exact values, as stored ("Creator lab" and "Creators lab" are two options). */
+export async function loadCategories(supabase: SupabaseClient): Promise<{ value: string; count: number }[]> {
+  const counts = new Map<string, number>();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from("tasks").select("id, category").not("category", "is", null).order("id").range(from, from + 999);
+    if (error) break;
+    for (const t of data ?? []) {
+      const c = t.category as string | null;
+      if (c?.trim()) counts.set(c, (counts.get(c) ?? 0) + 1);
+    }
+    if (!data || data.length < 1000) break;
+  }
+  return [...counts].map(([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
 }
 
 // ── counts ───────────────────────────────────────────────────────────────────────────────────────
@@ -232,13 +263,16 @@ interface FilterQuery {
   lt(col: string, v: string): FilterQuery;
   gte(col: string, v: string): FilterQuery;
   contains(col: string, v: string[]): FilterQuery;
+  overlaps(col: string, v: string[]): FilterQuery;
 }
 /** Adds the range + filters to a tasks query (`prefix` = "tasks." when filtering through an embedded join). */
 function applyFilters<T>(query: T, r: OverviewRange, f: OverviewFilters, nowIso: string, prefix = ""): T {
   let q = query as unknown as FilterQuery;
   if (r.gte && r.lt) q = q.gte(`${prefix}publish_at`, r.gte).lt(`${prefix}publish_at`, r.lt);
   if (f.universityId) q = q.eq(`${prefix}university_id`, f.universityId);
-  if (f.channel) q = q.contains(`${prefix}channels`, [f.channel]); // a multi-channel post matches if it includes it
+  // a post matches if it goes out on ANY ticked channel (a multi-channel post still counts once)
+  if (f.channels.length) q = q.overlaps(`${prefix}channels`, f.channels);
+  if (f.category) q = q.eq(`${prefix}category`, f.category);
   if (f.by) q = q.eq(`${prefix}created_source_by`, f.by);
   // Overdue = pending or in progress and past the publish time (same as the Overdue card / the view)
   if (f.status === "overdue") q = q.in(`${prefix}execution_status`, ["pending", "in_progress"]).lt(`${prefix}publish_at`, nowIso);

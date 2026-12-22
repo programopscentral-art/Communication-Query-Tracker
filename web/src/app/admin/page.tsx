@@ -5,27 +5,35 @@ import { Reveal, RevealGroup } from "@/components/ui/Reveal";
 import { StatCard } from "@/components/ui/StatCard";
 import { ParamSelect } from "@/components/ParamSelect";
 import { UniSelect } from "@/components/UniSelect";
+import { ParamMultiSelect } from "@/components/ParamMultiSelect";
 import {
   CHANNEL_OPTIONS, STATUS_OPTIONS,
   parseRange, parseFilters, resolveFilters, anyFilter, filtersText, overviewQuery,
-  loadUniversityCounts, loadFailedCount, loadCreators, sumRows,
+  loadUniversityCounts, loadFailedCount, loadCreators, loadCategories, sumRows,
 } from "@/lib/overview";
 
-type SP = { range?: string; from?: string; to?: string; uni?: string; channel?: string; status?: string; by?: string };
+type SP = {
+  range?: string; from?: string; to?: string; uni?: string; channel?: string | string[]; category?: string; status?: string; by?: string;
+};
 
 export default async function AdminHome({ searchParams }: { searchParams: Promise<SP> }) {
   await requireAdmin();
   const sp = await searchParams;
   const supabase = await createClient();
 
-  // Publish date (IST days; default This month) + university / channel / status / created by (default All) —
-  // they apply to everything below and to the export (same loader, lib/overview.ts).
+  // Publish date (IST days; default This month) + university / channels (several) / category / status / created by
+  // (default All) — they apply to everything below and to the export (same loader, lib/overview.ts).
   const range = parseRange(sp);
-  const [filters, { data: unis }, creators] = await Promise.all([
+  const [filters, { data: unis }, creators, categories] = await Promise.all([
     resolveFilters(supabase, parseFilters(sp)),
     supabase.from("universities").select("code, name").eq("hidden", false).order("name"), // visible universities only
     loadCreators(supabase),
+    loadCategories(supabase),
   ]);
+  // a category from an old link that no live post uses any more still shows (as 0) so the dropdown matches the URL
+  const categoryOptions = filters.category && !categories.some((c) => c.value === filters.category)
+    ? [...categories, { value: filters.category, count: 0 }]
+    : categories;
   const [{ rows: list }, failedCount] = await Promise.all([
     loadUniversityCounts(supabase, range, filters),
     loadFailedCount(supabase, range, filters),
@@ -67,7 +75,8 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
         <form key={`${range.from}_${range.to}`} className="flex flex-wrap items-center gap-2" action="/admin" method="get">
           <input type="hidden" name="range" value="custom" />
           {filters.uni && <input type="hidden" name="uni" value={filters.uni} />}
-          {filters.channel && <input type="hidden" name="channel" value={filters.channel} />}
+          {filters.channels.map((c) => <input key={c} type="hidden" name="channel" value={c} />)}
+          {filters.category && <input type="hidden" name="category" value={filters.category} />}
           {filters.status && <input type="hidden" name="status" value={filters.status} />}
           {filters.by && <input type="hidden" name="by" value={filters.by} />}
           <span className="font-ui text-sm text-muted">Publish date</span>
@@ -79,7 +88,8 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
           </button>
         </form>
         <UniSelect options={unis ?? []} current={filters.uni ?? ""} />
-        <ParamSelect param="channel" label="Channel" options={[{ value: "", label: "All channels" }, ...CHANNEL_OPTIONS.map((c) => ({ value: c, label: c }))]} current={filters.channel ?? ""} />
+        <ParamMultiSelect param="channel" label="Channels" options={CHANNEL_OPTIONS} current={filters.channels} allLabel="All channels" noun="channels" />
+        <ParamSelect param="category" label="Category" options={[{ value: "", label: "All categories" }, ...categoryOptions.map((c) => ({ value: c.value, label: `${c.value} (${c.count})` }))]} current={filters.category ?? ""} />
         <ParamSelect param="status" label="Status" options={[{ value: "", label: "All statuses" }, ...STATUS_OPTIONS]} current={filters.status ?? ""} />
         <ParamSelect param="by" label="Created by" options={[{ value: "", label: "Everyone" }, ...creators.map((c) => ({ value: c.id, label: c.name }))]} current={filters.by ?? ""} />
         {changed && (
