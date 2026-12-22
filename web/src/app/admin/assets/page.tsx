@@ -17,7 +17,7 @@ export default async function AssetsPage({ searchParams }: { searchParams: Promi
   const sp = await searchParams;
   const supabase = await createClient();
 
-  const [rows, { data: allUnis }, timing, lists] = await Promise.all([
+  const [rows, { data: allUnis, error: uniError }, timing, lists] = await Promise.all([
     loadDispatches(supabase),
     // Concealed universities are hidden from every login by the row rules. Pickers: not hidden; a student-list CSV
     // may name any of them (hidden included), like the database's student_list_university().
@@ -40,7 +40,8 @@ export default async function AssetsPage({ searchParams }: { searchParams: Promi
       canEdit={isFullAdmin(me)}
       universities={unis.map((u) => ({ id: u.id as string, name: u.name as string }))}
       lists={lists}
-      listUniversities={(allUnis ?? []).map((u) => ({ id: u.id as string, name: u.name as string, code: u.code as string }))}
+      // null = couldn't read them: the upload card says so (and retries) instead of treating every row as unmatched.
+      listUniversities={uniError || !allUnis ? null : allUnis.map((u) => ({ id: u.id as string, name: u.name as string, code: u.code as string, hidden: !!u.hidden }))}
       staffByUni={staffByUni}
       suggestions={{
         events: uniq(rows.map((r) => r.d.event_name)),

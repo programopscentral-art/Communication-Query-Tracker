@@ -11,8 +11,19 @@ export type StudentRow = {
 export type StudentCounts = { total: number; given: number; not_given: number };
 export type ItemCounts = StudentCounts & { item_id: string };
 
-/** A university the CSV may name (concealed ones are never passed in). */
-export type UniRef = { id: string; name: string; code: string };
+/** A university the CSV may name (concealed ones are never passed in; hidden ones still match). */
+export type UniRef = { id: string; name: string; code: string; hidden?: boolean };
+
+/** Shown when the university list can't be read (instead of an empty list that would make every row "unmatched"). */
+export const UNI_LOAD_ERROR = "Couldn't load the university list. Reload the page.";
+
+/** The names to offer for copying: not hidden, A–Z. */
+export function namesToUse(unis: UniRef[]): UniRef[] {
+  return unis.filter((u) => !u.hidden).sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
+}
+/** "Copy all names": one per line, ready to paste into a spreadsheet column. */
+export const namesForCopy = (unis: UniRef[]) => namesToUse(unis).map((u) => u.name).join("\n");
+export const copiedAllText = (n: number) => `Copied ${n} university name${n === 1 ? "" : "s"}.`;
 /** One cleaned row, as sent to student_list_create: [NIAT ID, name, batch, university (as written), product]. */
 export type ListRowIn = [string, string, string, string, string];
 export type ParsedList = {

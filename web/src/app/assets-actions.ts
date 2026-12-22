@@ -10,7 +10,7 @@ import { postToTeams } from "@/lib/teams";
 import { sendAssetCards } from "@/lib/assetSender";
 import { STUDENT_COLS, loadStudents, userNames } from "@/lib/assetQueries";
 import { PROOF_BUCKET } from "@/lib/proof";
-import type { ListRowIn, StudentRow } from "@/lib/studentCsv";
+import { UNI_LOAD_ERROR, type ListRowIn, type StudentRow, type UniRef } from "@/lib/studentCsv";
 
 // Assets (0074). Every write is ONE database function (all tables save together or not at all); the status rules
 // and who-may-do-what are checked inside it. These actions only pass the values on, turn refusals into plain
@@ -248,6 +248,16 @@ export async function markStudents(input: {
 
 // ── Saved student lists (0078) ───────────────────────────────────────────────
 // Full admins upload / delete (the database checks); full + read-only admins read (row rules).
+
+/** The universities a student-list CSV may name, read now — so a page opened before a university was added,
+ *  renamed or revealed doesn't refuse it. Concealed ones never come back (row rules); hidden ones do (they match). */
+export async function getListUniversities(): Promise<{ ok: true; universities: UniRef[] } | { ok: false; error: string }> {
+  await requireAppUser();
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("universities").select("id, name, code, hidden").order("name");
+  if (error || !data) return { ok: false, error: UNI_LOAD_ERROR };
+  return { ok: true, universities: data.map((u) => ({ id: u.id as string, name: u.name as string, code: u.code as string, hidden: !!u.hidden })) };
+}
 
 /** Save a list. rows = [NIAT ID, name, batch, university as written, product] — ~60 bytes each, so 20,000 rows fit
  *  in one request (the server-action limit is 3 MB); one call, so the list is saved whole or not at all. The

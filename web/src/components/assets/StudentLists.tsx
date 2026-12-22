@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { createStudentList, deleteStudentList, getListRows, type ListRow } from "@/app/assets-actions";
+import { useEffect, useMemo, useRef, useState, useTransition, type Ref } from "react";
+import { createStudentList, deleteStudentList, getListRows, getListUniversities, type ListRow } from "@/app/assets-actions";
 import type { SavedList } from "@/lib/assetQueries";
 import {
-  LIST_HELP, MAX_LIST_ROWS, listPreviewText, nameFromFile, parseListCsv, unmatchedText, type ParsedList, type UniRef,
+  LIST_HELP, MAX_LIST_ROWS, UNI_LOAD_ERROR, copiedAllText, listPreviewText, nameFromFile, namesForCopy, namesToUse, parseListCsv,
+  unmatchedText, type ParsedList, type UniRef,
 } from "@/lib/studentCsv";
 import { downloadTemplate, fmtStamp, Label, pillBtn } from "./AssetBits";
 
@@ -18,20 +19,62 @@ export function StudentLists({
   lists: SavedList[];
   /** list id → codes of the dispatches using it. */
   usedBy: Record<string, string[]>;
-  /** Every university a CSV may name (hidden ones included; concealed ones are never loaded). */
-  universities: UniRef[];
+  /** Every university a CSV may name (hidden ones included; concealed ones are never loaded). null = couldn't load. */
+  universities: UniRef[] | null;
   canEdit: boolean;
   onToast: (tone: "ok" | "error", text: string) => void;
   onSaved: () => void;
 }) {
-  const uniName = useMemo(() => new Map(universities.map((u) => [u.id, u.name])), [universities]);
+  const uniName = useMemo(() => new Map((universities ?? []).map((u) => [u.id, u.name])), [universities]);
   const [viewing, setViewing] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [pending, start] = useTransition();
+  // The university list read when this page opened (and again when a CSV names one we don't know), so neither the
+  // names card nor the upload check ever uses the page's old copy. Falls back to the page's copy until it arrives.
+  const [fresh, setFresh] = useState<UniRef[] | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const unis = fresh ?? universities;
+  const namesRef = useRef<HTMLDivElement>(null);
+  const [flash, setFlash] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    getListUniversities().then((r) => {
+      if (!alive) return;
+      if (r.ok) { setFresh(r.universities); setLoadFailed(false); } else setLoadFailed(true);
+    });
+    return () => { alive = false; };
+  }, []);
+
+  /** Reads the list again; null when it can't. */
+  async function refresh(): Promise<UniRef[] | null> {
+    const r = await getListUniversities();
+    if (!r.ok) { setLoadFailed(true); return null; }
+    setFresh(r.universities);
+    setLoadFailed(false);
+    return r.universities;
+  }
+  async function copy(text: string, done: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      onToast("ok", done);
+    } catch {
+      onToast("error", "Couldn't copy. Select the names and copy them by hand.");
+    }
+  }
+  /** "See the exact names": bring the names card into view and outline it briefly. */
+  function showNames() {
+    namesRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    setFlash(true);
+    setTimeout(() => setFlash(false), 1600);
+  }
 
   return (
     <div className="mt-6 space-y-4">
-      {canEdit && <UploadCard lists={lists} universities={universities} onToast={onToast} onSaved={onSaved} />}
+      <div className={`grid items-start gap-4 ${canEdit ? "lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]" : ""}`}>
+        {canEdit && <UploadCard lists={lists} unis={unis} refresh={refresh} onShowNames={showNames} onToast={onToast} onSaved={onSaved} />}
+        <NamesCard ref={namesRef} unis={unis} failed={!unis && loadFailed} flash={flash} onCopy={copy} />
+      </div>
 
       <div className="card overflow-hidden">
         <div className="overflow-x-auto">
@@ -103,8 +146,46 @@ export function StudentLists({
   );
 }
 
-function UploadCard({ lists, universities, onToast, onSaved }: {
-  lists: SavedList[]; universities: UniRef[]; onToast: (tone: "ok" | "error", text: string) => void; onSaved: () => void;
+/** "University names for the CSV (N)": always visible; the exact names to type in the University column. */
+function NamesCard({ ref, unis, failed, flash, onCopy }: {
+  ref: Ref<HTMLDivElement>; unis: UniRef[] | null; failed: boolean; flash: boolean;
+  onCopy: (text: string, done: string) => void;
+}) {
+  const names = namesToUse(unis ?? []);
+  return (
+    <div ref={ref} className={`card flex flex-col p-5 transition-shadow sm:p-6 ${flash ? "ring-2 ring-accent" : ""}`}>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 className="font-display text-lg font-extrabold text-ink">University names for the CSV ({names.length})</h2>
+          <p className="mt-1 font-ui text-xs text-muted">Use these names exactly in the University column.</p>
+        </div>
+        <button type="button" className={pillBtn} disabled={!names.length}
+          onClick={() => onCopy(namesForCopy(unis ?? []), copiedAllText(names.length))}>Copy all names</button>
+      </div>
+      {failed ? (
+        <p className="mt-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 font-ui text-sm text-red-900">{UNI_LOAD_ERROR}</p>
+      ) : !unis ? (
+        <p className="mt-3 font-ui text-sm text-muted">Loading…</p>
+      ) : (
+        <ul className="mt-3 max-h-80 overflow-y-auto rounded-xl border border-line p-1.5 font-ui text-sm" aria-label="University names">
+          {names.map((u) => (
+            <li key={u.id}>
+              <button type="button" onClick={() => onCopy(u.name, `Copied ${u.name}.`)} title="Copy this name"
+                className="w-full rounded px-2 py-1 text-left text-ink hover:bg-canvas hover:text-accent">
+                {u.name} <span className="text-muted">· {u.code}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="mt-2 font-ui text-[11px] text-muted">Click a name to copy it. The code (grey) works in the CSV too.</p>
+    </div>
+  );
+}
+
+function UploadCard({ lists, unis, refresh, onShowNames, onToast, onSaved }: {
+  lists: SavedList[]; unis: UniRef[] | null; refresh: () => Promise<UniRef[] | null>; onShowNames: () => void;
+  onToast: (tone: "ok" | "error", text: string) => void; onSaved: () => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<string | null>(null);
@@ -123,10 +204,19 @@ function UploadCard({ lists, universities, onToast, onSaved }: {
     setParsed(null);
     setFile(f.name);
     setName(nameFromFile(f.name));
-    const r = parseListCsv(await f.text(), universities);
+    const text = await f.text();
+    const list = unis ?? (await refresh());
+    if (!list) { setError(UNI_LOAD_ERROR); return; }
+    let r = parseListCsv(text, list);
+    // Unknown universities: read the list again before refusing (a university added, renamed or revealed since).
+    if (!("error" in r) && r.unmatched.length) {
+      const again = await refresh();
+      if (again) r = parseListCsv(text, again);
+    }
     if ("error" in r) setError(r.error);
     else setParsed(r);
   }
+
   function reset() {
     setFile(null); setName(""); setParsed(null); setError(null);
     if (fileRef.current) fileRef.current.value = "";
@@ -171,7 +261,10 @@ function UploadCard({ lists, universities, onToast, onSaved }: {
         <div className="mt-3 space-y-3">
           <p className="font-ui text-sm text-ink">{listPreviewText(parsed)}</p>
           {!!parsed.unmatched.length && (
-            <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 font-ui text-sm text-red-900">{unmatchedText(parsed)}</p>
+            <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 font-ui text-sm text-red-900">
+              {unmatchedText(parsed)}{" "}
+              <button type="button" onClick={onShowNames} className="font-semibold underline hover:no-underline">See the exact names</button>
+            </p>
           )}
           <div className="overflow-x-auto rounded-xl border border-line">
             <table className="w-full min-w-[560px] text-sm">

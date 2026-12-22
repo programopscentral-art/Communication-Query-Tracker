@@ -29,7 +29,8 @@ export function AdminAssets({
   /** Saved student lists (0078). */
   lists: SavedList[];
   /** Universities a list CSV may name: every one not concealed (hidden included). */
-  listUniversities: UniRef[];
+  /** null = the page couldn't read them. */
+  listUniversities: UniRef[] | null;
   rows: RowDTO[];
   urls: Record<string, string>;
   me: string;
