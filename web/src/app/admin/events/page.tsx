@@ -216,7 +216,7 @@ export default async function AdminEvents({ searchParams }: { searchParams: Prom
         <ParamSelect param={LF.uni} label="University" current={lf.uni}
           options={withAll("All universities", lfOpts.uni, lf.uni, (c) => (unis ?? []).find((u) => u.code === c)?.name ?? c)} />
         <ParamSelect param={LF.type} label="Event type" current={lf.type} options={withAll("All types", lfOpts.type, lf.type)} />
-        <ParamSelect param={LF.by} label="Conducted by · CMA" current={lf.by} options={withAll("All", lfOpts.by, lf.by)} />
+        <ParamSelect param={LF.by} label="Conducted by · CMA" current={lf.by} options={withAll("All CMAs", lfOpts.by, lf.by)} />
         <ParamSelect param={LF.status} label="Report status" current={lf.status}
           options={withAll("All report statuses", lfOpts.status, lf.status, (s) => STATUS_FILTER_LABEL[s] ?? s)} />
         {lfAny && (
